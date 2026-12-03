@@ -75,6 +75,7 @@ const Sidebar = ({
   const [isStatusOpen, setIsStatusOpen] = useState(false);
   const [brokenRankImages, setBrokenRankImages] = useState(() => new Set());
   const [sidebarMainTab, setSidebarMainTab] = useState('ranking'); // 'ranking' | 'minque' | 'timeline'
+  const [timelineUnread, setTimelineUnread] = useState(0); // 💬 広場タブの新着メッセージ数
 
   useEffect(() => {
     // ☁️ 1. まずSupabaseに保存されたカスタムネームがあるか確認
@@ -261,10 +262,33 @@ const Sidebar = ({
               cursor: 'pointer',
               boxShadow: sidebarMainTab === 'timeline' ? '0 2px 6px rgba(236, 72, 153, 0.16)' : 'none',
               transition: 'all 0.18s ease',
-              whiteSpace: 'nowrap'
+              whiteSpace: 'nowrap',
+              position: 'relative'
             }}
           >
             💬 広場
+            {timelineUnread > 0 && sidebarMainTab !== 'timeline' && (
+              <span style={{
+                position: 'absolute',
+                top: '-6px',
+                right: '-2px',
+                minWidth: '18px',
+                height: '18px',
+                padding: '0 5px',
+                boxSizing: 'border-box',
+                borderRadius: '999px',
+                background: 'linear-gradient(135deg, #ef4444, #ec4899)',
+                color: '#fff',
+                fontSize: '0.64rem',
+                fontWeight: '900',
+                lineHeight: '18px',
+                textAlign: 'center',
+                boxShadow: '0 2px 6px rgba(239, 68, 68, 0.45)',
+                animation: 'popIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)'
+              }}>
+                {timelineUnread > 99 ? '99+' : timelineUnread}
+              </span>
+            )}
           </button>
         </div>
 
@@ -647,7 +671,7 @@ const Sidebar = ({
 
         {/* タブ3: 💬 広場のタイムライン */}
         <div id="sidebar-timeline-card" style={{ display: sidebarMainTab === 'timeline' ? 'block' : 'none' }}>
-          <SquareTimeline />
+          <SquareTimeline isActive={sidebarMainTab === 'timeline'} onUnreadChange={setTimelineUnread} />
         </div>
 
         {/* 5. 広告（3タブパネルのすぐ下に配置） */}

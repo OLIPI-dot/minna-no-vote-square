@@ -3018,6 +3018,21 @@ function App() {
     // 🛡️ ガード開始 (15秒間、DBの反映遅延による巻き戻りを防ぐらび！)
     manualUpdatesRef.current[String(currentSurvey.id)] = Date.now();
 
+    // 📣 広場のタイムライン（速報タブ）に「〜の記事に投票されました」とお知らせ！
+    try {
+      const rawTitle = String(currentSurvey.title || 'アンケート').replace(/\s+/g, ' ').trim();
+      const shortTitle = rawTitle.length > 32 ? rawTitle.slice(0, 32) + '…' : rawTitle;
+      supabase.from('timeline_posts').insert([{
+        name: 'みんアケ速報',
+        avatar: '🗳️',
+        content: `【投票速報】「${shortTitle}」に1票が入りました！🗳️✨`
+      }]).then(({ error: announceErr }) => {
+        if (announceErr) console.warn('vote announce skipped:', announceErr.message);
+      });
+    } catch (e) {
+      console.warn('vote announce error:', e);
+    }
+
     // 🆙 裏側でDBへ反映（非同期）
     supabase.rpc('increment_survey_vote', {
       survey_id_arg: currentSurvey.id,

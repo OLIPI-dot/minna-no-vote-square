@@ -81,7 +81,13 @@ function timeAgo(dateStr) {
   return `${Math.floor(diffH / 24)}日前`;
 }
 
-const SquareTimeline = () => {
+// 📣 速報系の投稿（ガチャ・ドロップ・投票）の判定
+const isNewsContent = (content) =>
+  typeof content === 'string' && /^【(ガチャ|ドロップ|投票)速報】/.test(content);
+
+const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
+  const isActiveRef = useRef(isActive);
+  const unreadRef = useRef(0);
   const [posts, setPosts] = useState(() => {
     try { return JSON.parse(localStorage.getItem('min_ake_cached_timeline_v1') || '[]'); } catch { return []; }
   });
@@ -110,6 +116,14 @@ const SquareTimeline = () => {
   const [timelineTab, setTimelineTab] = useState('chat'); // 'chat' | 'news' | 'all'
   const scrollRef = useRef(null);
 
+  // 🔔 広場タブが開かれたら未読数をリセット、閉じている間は新着メッセージ数をカウントして親へ通知
+  useEffect(() => {
+    isActiveRef.current = isActive;
+    if (isActive && unreadRef.current !== 0) {
+      unreadRef.current = 0;
+      if (onUnreadChange) onUnreadChange(0);
+    }
+  }, [isActive]);
   // 🔄 初回データ取得（4G/5G回線で記事一覧を優先するため300ms遅らせ、キャッシュがあれば0秒表示＆失敗時自動リトライ）
   useEffect(() => {
     let retryTimer = null;
@@ -153,7 +167,15 @@ const SquareTimeline = () => {
         (payload) => {
           // 🛡️ ゲーム実況・ボスのログはチャットタイムラインに混ぜない
           if (payload.new?.name && payload.new.name.includes('実況')) return;
-          setPosts(prev => prev.some(p => p.id === payload.new?.id) ? prev : [payload.new, ...prev.slice(0, 29)]);
+          setPosts(prev => {
+            if (prev.some(p => p.id === payload.new?.id)) return prev;
+            // 🔔 タブが閉じている間に届いた新着メッセージ数を数える
+            if (!isActiveRef.current) {
+              unreadRef.current += 1;
+              if (onUnreadChange) onUnreadChange(unreadRef.current);
+            }
+            return [payload.new, ...prev.slice(0, 29)];
+          });
         }
       )
       .on(
@@ -307,7 +329,7 @@ const SquareTimeline = () => {
     if (typeof content !== 'string') return null;
 
     // ガチャ速報・ドロップ速報のパース
-    const headerMatch = content.match(/^【(ガチャ|ドロップ)速報】\s*/);
+    const headerMatch = content.match(/^【(ガチャ|ドロップ|投票)速報】\s*/);
     if (headerMatch) {
       const newsType = headerMatch[1]; // 'ガチャ' or 'ドロップ'
       const rest = content.slice(headerMatch[0].length);
@@ -496,7 +518,7 @@ const SquareTimeline = () => {
 
   const rawFilteredPosts = posts.filter(p => {
     if (p.name && p.name.includes('実況')) return false;
-    const isNews = typeof p.content === 'string' && (p.content.startsWith('【ガチャ速報】') || p.content.startsWith('【ドロップ速報】'));
+    const isNews = isNewsContent(p.content);
     if (timelineTab === 'chat') return !isNews;
     if (timelineTab === 'news') return isNews;
     return true;
@@ -542,8 +564,8 @@ const SquareTimeline = () => {
 
   const displayedPosts = rawFilteredPosts.filter(p => !attachedReplyIds.has(p.id));
 
-  const newsCount = posts.filter(p => !p.name?.includes('実況') && typeof p.content === 'string' && (p.content.startsWith('【ガチャ速報】') || p.content.startsWith('【ドロップ速報】'))).length;
-  const chatCount = posts.filter(p => !p.name?.includes('実況') && !attachedReplyIds.has(p.id) && typeof p.content === 'string' && !(p.content.startsWith('【ガチャ速報】') || p.content.startsWith('【ドロップ速報】'))).length;
+  const newsCount = posts.filter(p => !p.name?.includes('実況') && isNewsContent(p.content)).length;
+  const chatCount = posts.filter(p => !p.name?.includes('実況') && !attachedReplyIds.has(p.id) && typeof p.content === 'string' && !isNewsContent(p.content)).length;
 
   return (
     <div className="sidebar-section-card" style={{
@@ -715,7 +737,7 @@ const SquareTimeline = () => {
               : 'まだつぶやきがないらび…🥕\n最初の一言を残してみてね！'}
           </div>
         ) : displayedPosts.map(p => {
-          const isNews = typeof p.content === 'string' && (p.content.startsWith('【ガチャ速報】') || p.content.startsWith('【ドロップ速報】'));
+          const isNews = isNewsContent(p.content);
           const isOfficialPost = isOfficialRabiPost(p);
           const displayName = isOfficialPost ? 'らびたん🐰' : p.name;
           const attachedReplies = repliesByParentId.get(Number(p.id)) || [];
