@@ -148,7 +148,9 @@ const SurveyDetailView = ({
   setSurveys,
   lastReactionEvent,
   adjacentSurveys = { prev: null, next: null },
-  baseCategories = []
+  baseCategories = [],
+  optionsLoadError = false,
+  onRetryOptions
 }) => {
   const [brokenImages, setBrokenImages] = React.useState(new Set());
   const [isEditingContent, setIsEditingContent] = React.useState(false);
@@ -1116,7 +1118,32 @@ const SurveyDetailView = ({
               </div>
             );
           });
-        })() : (
+        })() : optionsLoadError ? (
+          <div className="options-loading" style={{ textAlign: 'center', padding: '24px 16px', background: '#fff7ed', border: '1.5px solid #fed7aa', borderRadius: '16px', color: '#9a3412' }}>
+            <p style={{ margin: '0 0 12px 0', fontSize: '0.92rem', fontWeight: '700' }}>
+              投票項目の読み込みに少し時間がかかっています🐰💦
+            </p>
+            {typeof onRetryOptions === 'function' && (
+              <button
+                type="button"
+                onClick={onRetryOptions}
+                style={{
+                  background: 'linear-gradient(135deg, #f97316, #ec4899)',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '999px',
+                  padding: '10px 20px',
+                  fontSize: '0.88rem',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 12px rgba(236, 72, 153, 0.25)'
+                }}
+              >
+                🔄 投票項目を再読み込み
+              </button>
+            )}
+          </div>
+        ) : (
           <div className="options-loading" style={{ textAlign: 'center', padding: '30px', color: '#94a3b8', fontStyle: 'italic' }}>
             🗳️ 投票項目を読み込み中らび...✨
           </div>

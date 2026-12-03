@@ -115,19 +115,31 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
   const [lastPostTime, setLastPostTime] = useState(0); // スパム防止
   const [timelineTab, setTimelineTab] = useState('chat'); // 'chat' | 'news' | 'all'
   const scrollRef = useRef(null);
+  const fetchPostsRef = useRef(null);
+  const hasFetchedRef = useRef(false);
 
   // 🔔 広場タブが開かれたら未読数をリセット、閉じている間は新着メッセージ数をカウントして親へ通知
   useEffect(() => {
     isActiveRef.current = isActive;
-    if (isActive && unreadRef.current !== 0) {
-      unreadRef.current = 0;
-      if (onUnreadChange) onUnreadChange(0);
+    if (isActive) {
+      if (unreadRef.current !== 0) {
+        unreadRef.current = 0;
+        if (onUnreadChange) onUnreadChange(0);
+      }
+      if (!hasFetchedRef.current && fetchPostsRef.current) {
+        fetchPostsRef.current();
+      }
     }
   }, [isActive]);
-  // 🔄 初回データ取得（4G/5G回線で記事一覧を優先するため300ms遅らせ、キャッシュがあれば0秒表示＆失敗時自動リトライ）
+  // 🔄 初回データ取得（記事一覧を優先するため1.5秒遅らせ、キャッシュがあれば0秒表示＆失敗時自動リトライ）
   useEffect(() => {
+    let cancelled = false;
     let retryTimer = null;
+    let channel = null;
+
     const fetchPosts = async () => {
+      if (cancelled) return;
+      hasFetchedRef.current = true;
       const { data, error } = await supabase
         .from('timeline_posts')
         .select('*')
@@ -135,6 +147,7 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
         .order('created_at', { ascending: false })
         .limit(30);
 
+      if (cancelled) return;
       if (!error && Array.isArray(data) && data.length > 0) {
         setPosts(data);
         try { localStorage.setItem('min_ake_cached_timeline_v1', JSON.stringify(data)); } catch { }
@@ -143,8 +156,7 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
       }
       setIsLoading(false);
     };
-
-    fetchPosts();
+    fetchPostsRef.current = fetchPosts;
 
     // 📱 スマホでスリープ復帰・回線復帰したときにタイムラインが空なら自動で再取得
     const handleWakeOrOnline = () => {
@@ -158,40 +170,47 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
     window.addEventListener('online', fetchPosts);
     document.addEventListener('visibilitychange', handleWakeOrOnline);
 
-    // ⚡ Supabase Realtime 購読 - 誰かが投稿したら即座に全員の画面に届く！
-    const channel = supabase
-      .channel('timeline_posts_realtime')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'timeline_posts' },
-        (payload) => {
-          // 🛡️ ゲーム実況・ボスのログはチャットタイムラインに混ぜない
-          if (payload.new?.name && payload.new.name.includes('実況')) return;
-          setPosts(prev => {
-            if (prev.some(p => p.id === payload.new?.id)) return prev;
-            // 🔔 タブが閉じている間に届いた新着メッセージ数を数える
-            if (!isActiveRef.current) {
-              unreadRef.current += 1;
-              if (onUnreadChange) onUnreadChange(unreadRef.current);
-            }
-            return [payload.new, ...prev.slice(0, 29)];
-          });
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'timeline_posts' },
-        (payload) => {
-          setPosts(prev => prev.map(p => p.id === payload.new.id ? payload.new : p));
-        }
-      )
-      .subscribe();
+    const initTimer = setTimeout(() => {
+      if (cancelled) return;
+      if (!hasFetchedRef.current) fetchPosts();
+
+      // ⚡ Supabase Realtime 購読 - 誰かが投稿したら即座に全員の画面に届く！
+      channel = supabase
+        .channel('timeline_posts_realtime')
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'timeline_posts' },
+          (payload) => {
+            // 🛡️ ゲーム実況・ボスのログはチャットタイムラインに混ぜない
+            if (payload.new?.name && payload.new.name.includes('実況')) return;
+            setPosts(prev => {
+              if (prev.some(p => p.id === payload.new?.id)) return prev;
+              // 🔔 タブが閉じている間に届いた新着メッセージ数を数える
+              if (!isActiveRef.current) {
+                unreadRef.current += 1;
+                if (onUnreadChange) onUnreadChange(unreadRef.current);
+              }
+              return [payload.new, ...prev.slice(0, 29)];
+            });
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'timeline_posts' },
+          (payload) => {
+            setPosts(prev => prev.map(p => p.id === payload.new.id ? payload.new : p));
+          }
+        )
+        .subscribe();
+    }, 1500);
 
     return () => {
+      cancelled = true;
+      clearTimeout(initTimer);
       if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener('online', fetchPosts);
       document.removeEventListener('visibilitychange', handleWakeOrOnline);
-      supabase.removeChannel(channel);
+      if (channel) supabase.removeChannel(channel);
     };
   }, []);
 

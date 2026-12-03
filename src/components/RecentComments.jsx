@@ -78,7 +78,8 @@ const RecentComments = ({ navigateTo }) => {
       try { localStorage.setItem('min_ake_cached_recent_comments_v1', JSON.stringify(result)); } catch {}
     };
 
-    load();
+    // 記事一覧の初期通信を優先するため1.2秒遅らせて裏で最新化（キャッシュがあれば即時表示済み）
+    const initTimer = setTimeout(load, 1200);
     // 🔄 3分ごとにそっと更新＋スマホの回線復帰時に再取得
     const timer = setInterval(load, 3 * 60 * 1000);
     const handleWakeOrOnline = () => {
@@ -93,6 +94,7 @@ const RecentComments = ({ navigateTo }) => {
     document.addEventListener('visibilitychange', handleWakeOrOnline);
     return () => {
       cancelled = true;
+      clearTimeout(initTimer);
       clearInterval(timer);
       window.removeEventListener('online', load);
       document.removeEventListener('visibilitychange', handleWakeOrOnline);

@@ -160,7 +160,51 @@ function App() {
   const [surveys, setSurveys] = useState(getInitialCachedTopSurveys);
   const [isLoading, setIsLoading] = useState(() => getInitialCachedTopSurveys().length === 0);
   const [currentSurvey, setCurrentSurvey] = useState(null);
+  const currentSurveyIdRef = useRef(null);
+  currentSurveyIdRef.current = currentSurvey?.id ? String(currentSurvey.id) : null;
   const [options, setOptions] = useState([]);
+  const [optionsLoadError, setOptionsLoadError] = useState(false);
+
+  const fetchOptionsWithRetry = async (surveyId) => {
+    if (!surveyId) return { options: [], error: null };
+    const cleanOpts = (arr) => (arr || []).filter(o => o && o.name !== '[[DELETED]]' && !String(o.name || '').startsWith('[['));
+    const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+    const delays = [0, 400, 1200];
+    let lastError = null;
+
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      if (delays[attempt] > 0) {
+        await new Promise(r => setTimeout(r, delays[attempt]));
+      }
+      try {
+        if (attempt >= 1 && typeof window !== 'undefined' && anonKey) {
+          const proxyRes = await fetch(
+            `/sb-rest/options?select=id,name,votes,survey_id&survey_id=eq.${encodeURIComponent(surveyId)}&order=id.asc`,
+            {
+              headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
+              cache: 'no-store'
+            }
+          );
+          if (proxyRes.ok) {
+            const json = await proxyRes.json();
+            if (Array.isArray(json)) return { options: cleanOpts(json), error: null };
+          }
+        }
+        const { data, error } = await supabase
+          .from('options')
+          .select('id,name,votes,survey_id')
+          .eq('survey_id', surveyId)
+          .order('id', { ascending: true });
+        if (!error && Array.isArray(data)) {
+          return { options: cleanOpts(data), error: null };
+        }
+        lastError = error || new Error('Failed to fetch options');
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    return { options: null, error: lastError };
+  };
   const [votedOption, setVotedOption] = useState(null);
   const [comments, setComments] = useState([]);
   const [commentName, setCommentName] = useState('');
@@ -1235,32 +1279,41 @@ function App() {
     }
   };
 
-  // 📡 広場全体のリアルタイム人数追跡
+  // 📡 広場全体のリアルタイム人数追跡（初期表示の一覧通信を邪魔しないよう1.5秒遅らせて開始）
   useEffect(() => {
-    // 💡 タブ・端末ごとに一意のIDを生成 (crypto.randomUUID または Math.random)
-    const clientId = window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : Math.random().toString(36).substring(2);
+    let cancelled = false;
+    let channel = null;
 
-    const channel = supabase.channel('global-presence', {
-      config: { presence: { key: clientId } }
-    });
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const clientId = window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : Math.random().toString(36).substring(2);
 
-    channel
-      .on('presence', { event: 'sync' }, () => {
-        const state = channel.presenceState();
-        const count = Object.keys(state).length;
-        // 🌸 リアルな接続人数をそのまま表示する
-        setGlobalOnlineCount(count > 0 ? count : 1);
-      })
-      .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
-          await channel.track({ online_at: new Date().toISOString() });
-        }
+      channel = supabase.channel('global-presence', {
+        config: { presence: { key: clientId } }
       });
 
-    return () => { channel.unsubscribe(); };
+      channel
+        .on('presence', { event: 'sync' }, () => {
+          const state = channel.presenceState();
+          const count = Object.keys(state).length;
+          // 🌸 リアルな接続人数をそのまま表示する
+          setGlobalOnlineCount(count > 0 ? count : 1);
+        })
+        .subscribe(async (status) => {
+          if (status === 'SUBSCRIBED' && !cancelled) {
+            await channel.track({ online_at: new Date().toISOString() });
+          }
+        });
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (channel) channel.unsubscribe();
+    };
   }, []);
 
-  // 📊 サイト全体の総投票数を取得・同期する魔法（Disk IO節約のため常時WAL監視をやめ、60秒おきの軽量チェックに統一）
+  // 📊 サイト全体の総投票数を取得・同期する魔法（初期表示の一覧通信を邪魔しないよう1.5秒遅らせて開始）
   useEffect(() => {
     const fetchTotalVotes = async () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
@@ -1274,82 +1327,100 @@ function App() {
       }
     };
 
-    fetchTotalVotes();
+    const initTimer = setTimeout(fetchTotalVotes, 1500);
     const pollTimer = setInterval(fetchTotalVotes, 60000);
 
-    return () => { clearInterval(pollTimer); };
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(pollTimer);
+    };
   }, []);
 
   // 💬 詳細画面のデータ取得＆リアルタイム購読ロジック
   useEffect(() => {
-    if (view === 'details' && currentSurvey) {
+    if (view === 'details' && currentSurvey?.id) {
+      let cancelled = false;
       let activeCommentChannel;
       let activePresenceChannel;
       let activeOptionsChannel;
+      const targetSurveyId = currentSurvey.id;
+      const sId = String(targetSurveyId);
 
-      const initDetailView = async () => {
-        if (!currentSurvey?.id) return;
-        console.log("🔄 initDetailView: Fetching details for survey:", currentSurvey.id);
+      const loadOptionsOnly = async () => {
+        const { options: cleanOpts, error: optError } = await fetchOptionsWithRetry(targetSurveyId);
+        if (cancelled || currentSurveyIdRef.current !== sId) return;
 
-        // 1. オプションと投票状況の取得
-        const { data: optData, error: optError } = await supabase.from('options').select('*').eq('survey_id', currentSurvey.id).neq('name', '[[DELETED]]').order('id', { ascending: true });
-        const cleanOpts = (optData || []).filter(o => o && !String(o.name || '').startsWith('[['));
-        const sId = String(currentSurvey.id);
         const lastUpdate = manualUpdatesRef.current[sId];
         const isRecentManualVote = Boolean(lastUpdate && Date.now() - lastUpdate < 15000);
-        if (optError) {
+
+        if (optError || !cleanOpts) {
           console.error("❌ initDetailView: Error fetching options:", optError);
-        } else if (optData) {
-          if (isRecentManualVote) {
-            console.log("🛡️ initDetailView: Guarding options against stale DB data for survey:", sId);
-            // 🗳️ 直近で投票された場合は、DBから来た「古い0票」で上書きしないらび！
-          } else {
-            console.log("✅ initDetailView: Fetched options count:", cleanOpts.length);
-            setOptions(cleanOpts);
-          }
+          setOptions(prev => {
+            if (prev.length === 0) setOptionsLoadError(true);
+            return prev;
+          });
+          return;
         }
 
-        let voted = localStorage.getItem(`voted_survey_${currentSurvey.id}`);
+        if (isRecentManualVote) {
+          console.log("🛡️ initDetailView: Guarding options against stale DB data for survey:", sId);
+        } else {
+          console.log("✅ initDetailView: Fetched options count:", cleanOpts.length);
+          setOptions(cleanOpts);
+          setOptionsLoadError(false);
+        }
+
+        let voted = localStorage.getItem(`voted_survey_${targetSurveyId}`);
         if (voted && !isRecentManualVote && cleanOpts.length > 0 && !cleanOpts.some(o => String(o.id) === String(voted))) {
-          localStorage.removeItem(`voted_survey_${currentSurvey.id}`);
+          localStorage.removeItem(`voted_survey_${targetSurveyId}`);
           voted = null;
           setWatchedIds(prev => {
-            const next = prev.filter(id => String(id) !== String(currentSurvey.id));
+            const next = prev.filter(id => String(id) !== sId);
             localStorage.setItem('watched_surveys', JSON.stringify(next));
             return next;
           });
         }
         console.log("🗳️ initDetailView: Voted status:", voted);
         setVotedOption(voted);
+      };
 
-        // 2. コメントの取得
+      const loadCommentsOnly = async () => {
         const { data: commData, error: commError } = await supabase
           .from('comments')
           .select('*')
-          .eq('survey_id', currentSurvey.id)
+          .eq('survey_id', targetSurveyId)
           .order('created_at', { ascending: true })
           .limit(100);
+        if (cancelled || currentSurveyIdRef.current !== sId) return;
         if (!commError) setComments(commData);
         else console.error("❌ initDetailView: Error fetching comments:", commError);
+      };
 
-        // 3. リアルタイム購読 (オプション)
-        activeOptionsChannel = supabase.channel(`opts-${currentSurvey.id}`)
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'options', filter: `survey_id=eq.${currentSurvey.id}` }, (payload) => {
+      const initDetailView = async () => {
+        console.log("🔄 initDetailView: Fetching details for survey:", targetSurveyId);
+
+        // 1. オプションとコメントを並列取得
+        await Promise.allSettled([loadOptionsOnly(), loadCommentsOnly()]);
+        if (cancelled || currentSurveyIdRef.current !== sId) return;
+
+        // 2. リアルタイム購読 (オプション) - 再帰せず選択肢のみ再取得する
+        activeOptionsChannel = supabase.channel(`opts-${targetSurveyId}`)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'options', filter: `survey_id=eq.${targetSurveyId}` }, (payload) => {
             const changedName = payload?.new?.name || payload?.old?.name || '';
             if (String(changedName).startsWith('[[SITE_COUNTER:')) return;
-            initDetailView(); // 更新・追加があったら再取得（再帰的ですが購読は重複しません）
+            loadOptionsOnly();
           })
           .subscribe();
 
-        // 4. リアルタイム購読 (コメント)
+        // 3. リアルタイム購読 (コメント)
         activeCommentChannel = supabase
-          .channel(`comments_realtime_${currentSurvey.id}`)
+          .channel(`comments_realtime_${targetSurveyId}`)
           .on('postgres_changes', {
             event: '*',
             schema: 'public',
             table: 'comments'
           }, payload => {
-            if (payload.eventType === 'INSERT' && payload.new.survey_id === currentSurvey.id) {
+            if (payload.eventType === 'INSERT' && payload.new.survey_id === targetSurveyId) {
               setComments(prev => [...prev, payload.new]);
             } else if (payload.eventType === 'UPDATE') {
               setComments(prev => prev.map(c => c.id === payload.new.id ? { ...c, ...payload.new } : c));
@@ -1359,9 +1430,9 @@ function App() {
           })
           .subscribe();
 
-        // 5. リアルタイム視聴人数（Presence）
+        // 4. リアルタイム視聴人数（Presence）
         const clientId = window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : Math.random().toString(36).substring(2);
-        activePresenceChannel = supabase.channel(`survey-presence-${currentSurvey.id}`, {
+        activePresenceChannel = supabase.channel(`survey-presence-${targetSurveyId}`, {
           config: { presence: { key: clientId } }
         });
 
@@ -1369,12 +1440,10 @@ function App() {
           .on('presence', { event: 'sync' }, () => {
             const state = activePresenceChannel.presenceState();
             const count = Object.keys(state).length;
-            // 🌸 個別記事の閲覧数もサクラで底上げ（1〜3人くらい）
-            const fakeOffset = currentSurvey?.id ? ((currentSurvey.id * 7) % 3) + 1 : 2;
             setSurveyOnlineCount(count > 0 ? count : 1);
           })
           .subscribe(async (status) => {
-            if (status === 'SUBSCRIBED') {
+            if (status === 'SUBSCRIBED' && !cancelled) {
               await activePresenceChannel.track({ online_at: new Date().toISOString() });
             }
           });
@@ -1383,6 +1452,7 @@ function App() {
       initDetailView();
 
       return () => {
+        cancelled = true;
         if (activeCommentChannel) supabase.removeChannel(activeCommentChannel);
         if (activePresenceChannel) supabase.removeChannel(activePresenceChannel);
         if (activeOptionsChannel) supabase.removeChannel(activeOptionsChannel);
@@ -1390,10 +1460,9 @@ function App() {
     } else {
       setComments([]);
       setCurrentCommentPage(1);
-      const fakeOffset = currentSurvey?.id ? ((currentSurvey.id * 7) % 3) + 1 : 2;
       setSurveyOnlineCount(1);
     }
-  }, [view, currentSurvey]);
+  }, [view, currentSurvey?.id]);
 
   // 🔮 簡易トリップ生成ファンクション
   const generateTrip = (nameWithPass) => {
@@ -1955,10 +2024,14 @@ function App() {
         return;
       }
 
+      const isSameSurvey = currentSurveyIdRef.current === String(sv.id);
       setCurrentSurvey(sv);
       setIsTimeUp(sv.deadline && new Date(sv.deadline) < new Date());
-      setOptions([]);
-      setVotedOption(null);
+      if (!isSameSurvey) {
+        setOptions([]);
+        setOptionsLoadError(false);
+        setVotedOption(null);
+      }
 
       // 🔗 記事詳細のURLは /s/ID 形式に統一するらび！（動的OGP生成・SEOのため）
       const url = new URL(window.location.href);
@@ -1978,38 +2051,51 @@ function App() {
       setView('details');
       setAdjacentSurveys({ prev: null, next: null }); // リセット
 
-      // 🏆 オプションと前後アンケートを並行して取得するらび！
+      // 🏆 選択肢はリトライ付きで独立取得し、前後アンケートと別で即反映するらび！
       (async () => {
         try {
-          const [{ data: preOpts }, { data: pData }, { data: nData }] = await Promise.all([
-            supabase.from('options').select('*').eq('survey_id', sv.id).neq('name', '[[DELETED]]').order('id', { ascending: true }),
+          const { options: cleanOpts, error: optError } = await fetchOptionsWithRetry(sv.id);
+          if (myReqId !== detailRequestIdRef.current || currentViewRef.current !== 'details') return;
+          if (optError || !cleanOpts) {
+            console.error("❌ loadFromUrl: Fetching options failed:", optError);
+            setOptions(prev => {
+              if (prev.length === 0) setOptionsLoadError(true);
+              return prev;
+            });
+            return;
+          }
+          setOptions(cleanOpts);
+          setOptionsLoadError(false);
+          const storedVote = localStorage.getItem(`voted_survey_${sv.id}`);
+          if (storedVote && cleanOpts.length > 0 && !cleanOpts.some(o => String(o.id) === String(storedVote))) {
+            localStorage.removeItem(`voted_survey_${sv.id}`);
+            setVotedOption(null);
+            setWatchedIds(prev => {
+              const next = prev.filter(id => String(id) !== String(sv.id));
+              localStorage.setItem('watched_surveys', JSON.stringify(next));
+              return next;
+            });
+          }
+          const realVotes = cleanOpts.reduce((sum, o) => sum + (o.votes || 0), 0);
+          if (sv.total_votes !== realVotes) {
+            console.warn(`⚠️ 投票数のズレを検知: DB[${sv.total_votes}] vs 実際[${realVotes}]。自動修復します...`);
+            supabase.from('surveys').update({ total_votes: realVotes }).eq('id', sv.id).then();
+            setCurrentSurvey(prev => prev && prev.id === sv.id ? { ...prev, total_votes: realVotes } : prev);
+          }
+        } catch (fetchErr) {
+          console.error("❌ loadFromUrl: Fetching options failed:", fetchErr);
+        }
+      })();
+
+      (async () => {
+        try {
+          const [{ data: pData }, { data: nData }] = await Promise.all([
             supabase.from('surveys').select('id,title,description,category,tags,visibility,image_url,likes_count,total_votes,is_official,created_at,deadline,source_published_at,view_count,comment_count').eq('visibility', 'public').lt('created_at', sv.created_at).order('created_at', { ascending: false }).limit(1).maybeSingle(),
             supabase.from('surveys').select('id,title,description,category,tags,visibility,image_url,likes_count,total_votes,is_official,created_at,deadline,source_published_at,view_count,comment_count').eq('visibility', 'public').gt('created_at', sv.created_at).order('created_at', { ascending: true }).limit(1).maybeSingle()
           ]);
-          if (preOpts) {
-            const cleanOpts = preOpts.filter(o => o && !String(o.name || '').startsWith('[['));
-            setOptions(cleanOpts);
-            const storedVote = localStorage.getItem(`voted_survey_${sv.id}`);
-            if (storedVote && cleanOpts.length > 0 && !cleanOpts.some(o => String(o.id) === String(storedVote))) {
-              localStorage.removeItem(`voted_survey_${sv.id}`);
-              setVotedOption(null);
-              setWatchedIds(prev => {
-                const next = prev.filter(id => String(id) !== String(sv.id));
-                localStorage.setItem('watched_surveys', JSON.stringify(next));
-                return next;
-              });
-            }
-            const realVotes = cleanOpts.reduce((sum, o) => sum + (o.votes || 0), 0);
-            if (sv.total_votes !== realVotes) {
-              console.warn(`⚠️ 投票数のズレを検知: DB[${sv.total_votes}] vs 実際[${realVotes}]。自動修復します...`);
-              supabase.from('surveys').update({ total_votes: realVotes }).eq('id', sv.id).then();
-              setCurrentSurvey(prev => prev && prev.id === sv.id ? { ...prev, total_votes: realVotes } : prev);
-            }
-          }
-          console.log('ADJACENT FETCHED:', pData, nData); setAdjacentSurveys({ prev: pData, next: nData });
-        } catch (fetchErr) {
-          console.error("❌ loadFromUrl: Fetching options/adjacent failed:", fetchErr);
-        }
+          if (myReqId !== detailRequestIdRef.current || currentViewRef.current !== 'details') return;
+          setAdjacentSurveys({ prev: pData, next: nData });
+        } catch { }
       })();
 
       setVotedOption(localStorage.getItem(`voted_survey_${sv.id}`));
@@ -2250,7 +2336,8 @@ function App() {
         }
         // 📊 タブのカウント表示を同期するらび！（ウォッチ中・マイページ表示中は全体カウントを上書きしない）
         if (!query.trim() && sort !== 'watching' && sort !== 'mine') {
-          (async () => {
+          const runTabCounts = async () => {
+            if (myFetchId !== surveyFetchRequestIdRef.current) return;
             // 💡 現在のソートやカテゴリの条件を、カウント用クエリにも反映させるらび！
             // ⚠️ モバイルSafariやCDNで HEAD リクエスト(head:true)のヘッダーが消失しないよう、GET + limit(1) で確実にcountを取得するらび！
             const getCountQuery = (isOff) => {
@@ -2280,6 +2367,7 @@ function App() {
                 getCountQuery(true),
                 getCountQuery(false)
               ]);
+              if (myFetchId !== surveyFetchRequestIdRef.current) return;
               const visibleOfficial = Array.isArray(sData) ? sData.filter(s => s && s.is_official).length : 0;
               const visibleUser = Array.isArray(sData) ? sData.filter(s => s && !s.is_official).length : 0;
               if (offCount != null) {
@@ -2295,7 +2383,12 @@ function App() {
             } catch (err) {
               console.error("❌ Failed to fetch tab counts:", err);
             }
-          })();
+          };
+          if (isFirstLoad) {
+            setTimeout(runTabCounts, 600);
+          } else {
+            runTabCounts();
+          }
         }
       }
 
@@ -2511,7 +2604,8 @@ function App() {
   popularCountRef.current = popularSurveys.length;
 
   useEffect(() => {
-    fetchSidebarData();
+    const initSidebarTimer = setTimeout(() => { fetchSidebarData(); }, 800);
+    const prefetchDetailTimer = setTimeout(() => { import('./components/SurveyDetailView').catch(() => {}); }, 2000);
     let lastRefreshTs = Date.now();
     const interval = setInterval(() => { lastRefreshTs = Date.now(); fetchSidebarData(); }, 10 * 60 * 1000);
     const handleRecover = () => {
@@ -2536,6 +2630,8 @@ function App() {
     window.addEventListener('pageshow', handleRecover);
     document.addEventListener('visibilitychange', handleRecover);
     return () => {
+      clearTimeout(initSidebarTimer);
+      clearTimeout(prefetchDetailTimer);
       clearInterval(interval);
       window.removeEventListener('online', handleRecover);
       window.removeEventListener('pageshow', handleRecover);
@@ -2591,11 +2687,16 @@ function App() {
     };
     window.addEventListener('popstate', handlePopState);
 
-    // 🛡️ 初回マウント時、または詳細画面にいる時のみ loadFromUrl を実行する（一覧表示中に勝手に詳細をフェッチさせない）
-    const isDetailUrl = window.location.pathname.startsWith('/s/') || new URLSearchParams(window.location.search).has('id');
-    if (isInitialMountRef.current || isDetailUrl) {
+    // 🛡️ 初回マウント時、または詳細画面にいる時のみ loadFromUrl を実行する（一覧表示中や既に同じ記事を表示中に再取得で選択肢を消さない）
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlSurveyId = urlParams.get('id') || urlParams.get('s') || (window.location.pathname.startsWith('/s/') ? window.location.pathname.split('/')[2] : null);
+    const isDetailUrl = Boolean(urlSurveyId);
+    const isAlreadyShowingSameDetail = !isInitialMountRef.current && currentViewRef.current === 'details' && urlSurveyId && currentSurveyIdRef.current === String(urlSurveyId);
+    if ((isInitialMountRef.current || isDetailUrl) && !isAlreadyShowingSameDetail) {
       isInitialMountRef.current = false;
       loadFromUrl();
+    } else if (isInitialMountRef.current) {
+      isInitialMountRef.current = false;
     }
     return () => window.removeEventListener('popstate', handlePopState);
   }, [user]); // userが変わった時も再チェック
@@ -2645,12 +2746,55 @@ function App() {
         window.history.replaceState({ view: 'details', surveyId: survey.id, fromSquare: wasFromSquare }, '', safeDetailUrl);
       }
 
+      const isSameSurvey = currentSurveyIdRef.current === String(survey.id);
       setView('details');
-      setOptions([]);
-      setVotedOption(null);
+      if (!isSameSurvey) {
+        setOptions([]);
+        setOptionsLoadError(false);
+        setVotedOption(null);
+      }
       setCurrentSurvey(survey);
       setAdjacentSurveys({ prev: null, next: null });
       setIsTimeUp(survey.deadline && new Date(survey.deadline) < new Date());
+
+      // 🏆 選択肢は fullSv 等を待たずに並列・リトライ付きで即取得するらび！
+      (async () => {
+        try {
+          const { options: cleanOpts, error: optError } = await fetchOptionsWithRetry(survey.id);
+          if (myDetailReqId !== detailRequestIdRef.current || currentViewRef.current !== 'details') return;
+          if (optError || !cleanOpts) {
+            console.error("❌ navigateTo: Fetching options failed:", optError);
+            setOptions(prev => {
+              if (prev.length === 0) setOptionsLoadError(true);
+              return prev;
+            });
+            return;
+          }
+          setOptions(cleanOpts);
+          setOptionsLoadError(false);
+          let storedVote = localStorage.getItem(`voted_survey_${survey.id}`);
+          if (storedVote && cleanOpts.length > 0 && !cleanOpts.some(o => String(o.id) === String(storedVote))) {
+            localStorage.removeItem(`voted_survey_${survey.id}`);
+            storedVote = null;
+            setWatchedIds(prev => {
+              const next = prev.filter(id => String(id) !== String(survey.id));
+              localStorage.setItem('watched_surveys', JSON.stringify(next));
+              return next;
+            });
+          }
+          setVotedOption(storedVote);
+          const realVotes = cleanOpts.reduce((sum, o) => sum + (o.votes || 0), 0);
+          if (survey.total_votes !== realVotes) {
+            console.warn(`⚠️ 投票数のズレを検知: DB[${survey.total_votes}] vs 実際[${realVotes}]。自動修復します...`);
+            supabase.from('surveys').update({ total_votes: realVotes }).eq('id', survey.id).then();
+            setCurrentSurvey(prev => prev && prev.id === survey.id ? { ...prev, total_votes: realVotes } : prev);
+            setSurveys(prev => prev.map(s => s.id === survey.id ? { ...s, total_votes: realVotes } : s));
+            setPopularSurveys(prev => prev.map(s => s.id === survey.id ? { ...s, total_votes: realVotes } : s));
+          }
+        } catch (err) {
+          console.error("❌ navigateTo: options fetch error:", err);
+        }
+      })();
 
       (async () => {
         if (!survey.created_at || survey.description === undefined) {
@@ -2663,31 +2807,6 @@ function App() {
             setIsTimeUp(mappedSv.deadline && new Date(mappedSv.deadline) < new Date());
           }
         }
-        const { data: preOpts } = await supabase.from('options').select('*').eq('survey_id', survey.id).neq('name', '[[DELETED]]').order('id', { ascending: true });
-        if (myDetailReqId !== detailRequestIdRef.current || currentViewRef.current !== 'details') return;
-        let storedVote = localStorage.getItem(`voted_survey_${survey.id}`);
-        if (preOpts) {
-          const cleanOpts = preOpts.filter(o => o && !String(o.name || '').startsWith('[['));
-          setOptions(cleanOpts);
-          if (storedVote && cleanOpts.length > 0 && !cleanOpts.some(o => String(o.id) === String(storedVote))) {
-            localStorage.removeItem(`voted_survey_${survey.id}`);
-            storedVote = null;
-            setWatchedIds(prev => {
-              const next = prev.filter(id => String(id) !== String(survey.id));
-              localStorage.setItem('watched_surveys', JSON.stringify(next));
-              return next;
-            });
-          }
-          const realVotes = cleanOpts.reduce((sum, o) => sum + (o.votes || 0), 0);
-          if (survey.total_votes !== realVotes) {
-            console.warn(`⚠️ 投票数のズレを検知: DB[${survey.total_votes}] vs 実際[${realVotes}]。自動修復します...`);
-            supabase.from('surveys').update({ total_votes: realVotes }).eq('id', survey.id).then();
-            setCurrentSurvey(prev => prev && prev.id === survey.id ? { ...prev, total_votes: realVotes } : prev);
-            setSurveys(prev => prev.map(s => s.id === survey.id ? { ...s, total_votes: realVotes } : s));
-            setPopularSurveys(prev => prev.map(s => s.id === survey.id ? { ...s, total_votes: realVotes } : s));
-          }
-        }
-        setVotedOption(storedVote);
         try {
           const [prevRes, nextRes] = await Promise.all([
             supabase.from('surveys').select('id,title,description,category,tags,visibility,image_url,likes_count,total_votes,is_official,created_at,deadline,source_published_at,view_count,comment_count').eq('visibility', 'public').lt('created_at', survey.created_at).order('created_at', { ascending: false }).limit(1).maybeSingle(),
@@ -2863,18 +2982,26 @@ function App() {
     }
   }, [user?.id]);
 
-  // 📡 リアルタイム監視（タブや検索ワードが変わるたびにWebSocketを切断・再接続しないよう1本で安定維持）
+  // 📡 リアルタイム監視（初期表示の一覧通信を邪魔しないよう1.5秒遅らせて開始、タブや検索ワードが変わるたびに再接続せず1本で維持）
   useEffect(() => {
-    const ch = supabase.channel('global-changes')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'surveys' }, () => {
-        const st = latestFilterStateRef.current;
-        fetchSurveys(st.user, true, st.currentPage, st.filterCategory, st.debouncedSearchQuery, st.activeTab, st.sortMode, st.popularMode, st.filterTag);
-        fetchSidebarData();
-      })
-      .subscribe();
+    let cancelled = false;
+    let ch = null;
+
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      ch = supabase.channel('global-changes')
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'surveys' }, () => {
+          const st = latestFilterStateRef.current;
+          fetchSurveys(st.user, true, st.currentPage, st.filterCategory, st.debouncedSearchQuery, st.activeTab, st.sortMode, st.popularMode, st.filterTag);
+          fetchSidebarData();
+        })
+        .subscribe();
+    }, 1500);
 
     return () => {
-      supabase.removeChannel(ch);
+      cancelled = true;
+      clearTimeout(timer);
+      if (ch) supabase.removeChannel(ch);
     };
   }, []);
 
@@ -4025,6 +4152,19 @@ function App() {
                   lastReactionEvent={lastReactionEvent}
                   STAMPS={STAMPS}
                   COMMENT_EMOJIS={COMMENT_EMOJIS}
+                  optionsLoadError={optionsLoadError}
+                  onRetryOptions={async () => {
+                    if (!currentSurvey?.id) return;
+                    const targetId = currentSurvey.id;
+                    setOptionsLoadError(false);
+                    const { options: cleanOpts, error: optError } = await fetchOptionsWithRetry(targetId);
+                    if (currentSurveyIdRef.current !== String(targetId)) return;
+                    if (!optError && Array.isArray(cleanOpts)) {
+                      setOptions(cleanOpts);
+                    } else {
+                      setOptionsLoadError(true);
+                    }
+                  }}
                 />
               </Suspense>
             )}
