@@ -240,24 +240,30 @@ if (GEMINI_API_KEY) {
     log('⚠️ GEMINI_API_KEY が設定されていません。AI要約はフォールバック処理を使用します。');
 }
 
+let consecutive503Count = 0;
+
 /**
- * 🤖 Gemini APIで要約を生成（JSON形式・最大3回リトライ）
+ * 🤖 Gemini APIで要約を生成（JSON形式・最大2回、混雑時は枠を温存）
  */
 async function generateAISummary(articleContent) {
     if (!geminiModel || !articleContent || articleContent.length < 80) return null;
-    if (global.isQuotaExceeded) return null;
+    if (global.isQuotaExceeded || global.isServiceOverloaded || global.isTimeBudgetHit) return null;
 
     let lastError = null;
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    let alreadyWaited = false;
+    for (let attempt = 1; attempt <= 2; attempt++) {
         if (attempt > 1) {
             if (elapsedMs() > AI_RETRY_CUTOFF_MS) {
                 global.isTimeBudgetHit = true;
                 log('⏱️ 実行時間が長くなってきたため、この記事のリトライはやめておきます。');
                 break;
             }
-            log(`⏳ リトライ待機します... (試行 ${attempt}/3)`);
-            await new Promise(r => setTimeout(r, 2000));
+            if (!alreadyWaited) {
+                log(`⏳ リトライ待機します... (試行 ${attempt}/2)`);
+                await new Promise(r => setTimeout(r, 2000));
+            }
         }
+        alreadyWaited = false;
         try {
             const truncated = articleContent.substring(0, 2500); // 少し増やして情報量を確保
             const result = await geminiModel.generateContent({
@@ -288,6 +294,7 @@ async function generateAISummary(articleContent) {
                     parsed.survey_options.length === 4 &&
                     Array.isArray(parsed.netizen_comments)
                 ) {
+                    consecutive503Count = 0;
                     log(`✨ AI要約＆タグ生成成功！(試行 ${attempt}回目)`);
                     // 🧹 万一AIが文末に「（89文字）」を付けてしまっても、保存前に除去する
                     const stripCount = (v) => typeof v === 'string' ? v.replace(/\s*[（(]\s*\d+\s*(?:文字|字)\s*[）)]/g, '').trim() : v;
@@ -303,22 +310,56 @@ async function generateAISummary(articleContent) {
                 throw new Error("JSONフォーマットとしてパースできませんでした");
             }
         } catch (e) {
-            lastError = e.message;
-            log(`⚠️ AI要約エラー (試行 ${attempt}/3): ${e.message}`);
-            if (/quota exceeded|per day|429 Too Many Requests/i.test(e.message || '')) {
+            const msg = e.message || '';
+            lastError = msg;
+            log(`⚠️ AI要約エラー (試行 ${attempt}/2): ${msg}`);
+
+            // 503（混雑）時は連続発生で早期撤退して無料枠を温存する
+            if (/503 Service Unavailable|high demand|overloaded/i.test(msg)) {
+                consecutive503Count++;
+                if (consecutive503Count >= 2) {
+                    global.isServiceOverloaded = true;
+                    log('🛑 Gemini側が混雑（503）しているため、無料枠を温存してこの回は早期終了します。');
+                    return null;
+                }
+                if (attempt < 2 && elapsedMs() + 15000 <= AI_RETRY_CUTOFF_MS) {
+                    log('⏳ Gemini側が混雑中のため、15秒待ってから1回だけ再試行します...');
+                    await new Promise(r => setTimeout(r, 15000));
+                    alreadyWaited = true;
+                    continue;
+                }
+                global.isTimeBudgetHit = true;
+                return null;
+            }
+
+            // 429（1分上限 vs 1日上限）の切り分け
+            if (/per minute|PerMinute/i.test(msg)) {
+                const delayMatch = msg.match(/"retryDelay"\s*:\s*"(\d+)s"/i) || msg.match(/retry in\s+(\d+(?:\.\d+)?)s/i);
+                const waitSec = (delayMatch ? Math.ceil(Number(delayMatch[1])) : 60) + 2;
+                const waitMs = waitSec * 1000;
+                if (attempt < 2 && elapsedMs() + waitMs <= AI_RETRY_CUTOFF_MS) {
+                    log(`⏳ 1分間のリクエスト上限（RPM）のため、${waitSec}秒待ってから再試行します...`);
+                    await new Promise(r => setTimeout(r, waitMs));
+                    alreadyWaited = true;
+                    continue;
+                }
+                global.isTimeBudgetHit = true;
+                return null;
+            } else if (/quota exceeded|per day|PerDay|429 Too Many Requests/i.test(msg)) {
                 global.isQuotaExceeded = true;
                 log('🛑 本日のGemini API無料枠の上限に達したため、これ以上のリトライを停止します。');
                 return null;
             }
+
             // 思考設定そのものが拒否された場合は、設定を外して次の試行へ
-            if (useThinkingConfig && /thinking/i.test(e.message || '')) {
+            if (useThinkingConfig && /thinking/i.test(msg)) {
                 useThinkingConfig = false;
                 log('ℹ️ thinkingConfigを無効化して再試行します。');
             }
         }
     }
     
-    log(`❌ AI要約、3回のリトライでも失敗しました: ${lastError}`);
+    log(`❌ AI要約、2回の試行でも失敗しました: ${lastError}`);
     return null;
 }
 
@@ -628,14 +669,26 @@ async function startAutoPosting() {
         log(`🔍 リード文をリッチ化中 (${attemptCount}/${MAX_ATTEMPTS}): ${news.title}`);
         const richData = await fetchRichData(news.link);
 
-        if (global.isQuotaExceeded) {
-            log(`🛑 APIリミットに達したため、本日の自動投稿バッチを早期終了します。`);
+        if (global.isQuotaExceeded || global.isServiceOverloaded || global.isTimeBudgetHit) {
+            if (global.isQuotaExceeded) {
+                log(`🛑 APIリミットに達したため、本日の自動投稿バッチを早期終了します。`);
+            } else if (global.isServiceOverloaded) {
+                log(`🛑 Gemini側の混雑（503）が続いているため、無料枠を温存してこの回を早期終了します。`);
+            } else {
+                log(`⏱️ 実行時間の安全上限に達したため、この回を早期終了します。`);
+            }
             break; // ニュース取得ループ自体を抜けて処理終了
         }
 
         if (!richData.description || richData.description.length < 50) continue;
 
         try {
+            // ⚠️ AI要約が生成できなかった場合は、YouTube検索や投稿処理を行わず即スキップ！
+            if (!richData.summaryObj) {
+                log(`⚠️ 警告: AI要約の生成に失敗したため、投稿を強制スキップします: ${news.title}`);
+                continue;
+            }
+
             let cat = richData.summaryObj?.category;
             const validCategories = ['ニュース', '芸能', '話題', 'エンタメ', 'ゲーム', 'その他'];
             if (!cat || !validCategories.includes(cat)) {
@@ -669,13 +722,6 @@ async function startAutoPosting() {
             // 🏷️ 出典元をタイトルから抜き出すらび！
             const sourceMatch = news.title.match(/[（\(](.*?)[）\)]$/);
             const sourceName = sourceMatch ? sourceMatch[1] : (news.sourceName || 'ニュース');
-
-            // ⚠️ AI要約が生成できなかった場合は、本文の文字数に関わらず強制スキップ！
-            // （タイトルや短いキャプションだけの淡白な記事が投稿されるのを防ぐらび！）
-            if (!richData.summaryObj) {
-                log(`⚠️ 警告: AI要約の生成に失敗したため、投稿を強制スキップします: ${news.title}`);
-                continue;
-            }
 
             const finalDesc = `${richData.description}\n\n（出典：${sourceName}）\n\n[続きを読む](${news.link})`;
 
@@ -717,16 +763,18 @@ async function startAutoPosting() {
             postedTitles.push(news.title); // 今回採用したタイトルを話題ブロック用に追加
             count++;
             
-            // 🛡️ API制限(429)を100%回避するため、2件目に行く前に10秒間の完全待機を入れる
+            // 🛡️ API制限(429/RPM=5)を確実に回避するため、次の記事に行く前に13秒間待機する
             if (count < POST_LIMIT) {
-                log(`⏳ 1件目完了！APIレートリミット回避のため、10秒間待機（スリープ）します...`);
-                await new Promise(r => setTimeout(r, 10000));
+                log(`⏳ ${count}件目完了！APIレートリミット回避のため、13秒間待機（スリープ）します...`);
+                await new Promise(r => setTimeout(r, 13000));
             }
         } catch (e) { log(`❌ 投稿失敗: ${e.message}`); }
     }
     if (count === 0) {
         if (global.isQuotaExceeded) {
             log(`🍵 本日のAPI無料枠（20回）を使い切っているため、この回はお休みして正常終了しますらび！`);
+        } else if (global.isServiceOverloaded) {
+            log(`🍵 Gemini側が混雑（503）していたため、無料枠を温存してお休みしましたらび！`);
         } else if (global.isTimeBudgetHit) {
             log(`🍵 Gemini側が混み合っていて時間内に投稿できなかったため、この回はお休みして正常終了しますらび！`);
         } else {
