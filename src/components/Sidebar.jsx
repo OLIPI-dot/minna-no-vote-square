@@ -689,7 +689,7 @@ const Sidebar = ({
 
         {/* タブ3: 💬 広場のタイムライン */}
         <div id="sidebar-timeline-card" style={{ display: sidebarMainTab === 'timeline' ? 'block' : 'none' }}>
-          <SquareTimeline isActive={sidebarMainTab === 'timeline'} onUnreadChange={setTimelineUnread} />
+          <SquareTimeline isActive={sidebarMainTab === 'timeline'} onUnreadChange={setTimelineUnread} navigateTo={navigateTo} />
         </div>
 
         {/* 5. 広告（3タブパネルのすぐ下に配置） */}

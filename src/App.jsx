@@ -3199,7 +3199,7 @@ function App() {
       supabase.from('timeline_posts').insert([{
         name: 'みんアケ速報',
         avatar: '🗳️',
-        content: `【投票速報】「${shortTitle}」に1票が入りました！🗳️✨`
+        content: `【投票速報】「${shortTitle}」に1票が入りました！🗳️✨[[SURVEY_ID:${currentSurvey.id}]]`
       }]).then(({ error: announceErr }) => {
         if (announceErr) console.warn('vote announce skipped:', announceErr.message);
       });

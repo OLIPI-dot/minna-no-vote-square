@@ -82,10 +82,15 @@ function timeAgo(dateStr) {
 }
 
 // 📣 速報系の投稿（ガチャ・ドロップ・投票）の判定
-const isNewsContent = (content) =>
-  typeof content === 'string' && /^【(ガチャ|ドロップ|投票)速報】/.test(content);
+const isVoteContent = (content) =>
+  typeof content === 'string' && /^【投票速報】/.test(content);
 
-const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
+const isGameNewsContent = (content) =>
+  typeof content === 'string' && /^【(ガチャ|ドロップ)速報】/.test(content);
+
+const isNewsContent = (content) => isVoteContent(content) || isGameNewsContent(content);
+
+const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
   const isActiveRef = useRef(isActive);
   const unreadRef = useRef(0);
   const [posts, setPosts] = useState(() => {
@@ -113,7 +118,7 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
     } catch { return true; }
   });
   const [lastPostTime, setLastPostTime] = useState(0); // スパム防止
-  const [timelineTab, setTimelineTab] = useState('chat'); // 'chat' | 'news' | 'all'
+  const [timelineTab, setTimelineTab] = useState('chat'); // 'chat' | 'vote' | 'news' | 'all'
   const scrollRef = useRef(null);
   const fetchPostsRef = useRef(null);
   const hasFetchedRef = useRef(false);
@@ -468,6 +473,74 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
         );
       }
 
+      if (newsType === '投票') {
+        const idMatch = rest.match(/\[\[SURVEY_ID:(\d+)\]\]/);
+        const surveyId = idMatch ? idMatch[1] : null;
+        const cleanRest = rest.replace(/\[\[SURVEY_ID:\d+\]\]/g, '').trim();
+        const titleMatch = cleanRest.match(/「(.+)」に1票が入りました/);
+        const titleHint = titleMatch ? titleMatch[1].replace(/…$/, '').trim() : '';
+
+        const linkStyle = {
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '4px',
+          marginTop: '6px',
+          padding: '4px 10px',
+          borderRadius: '999px',
+          background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
+          border: '1px solid #c4b5fd',
+          color: '#6d28d9',
+          fontSize: '0.74rem',
+          fontWeight: '800',
+          textDecoration: 'none',
+          cursor: 'pointer'
+        };
+
+        return (
+          <div style={{ margin: '4px 0 6px 0', fontSize: '0.85rem' }}>
+            <div>
+              <span style={{
+                display: 'inline-block',
+                fontWeight: '800',
+                color: '#6d28d9',
+                background: '#ede9fe',
+                padding: '1px 6px',
+                borderRadius: '6px',
+                marginRight: '6px',
+                fontSize: '0.75rem'
+              }}>
+                【投票速報】
+              </span>
+              <span style={{ color: '#451a03', fontWeight: '600' }}>{cleanRest}</span>
+            </div>
+            {surveyId ? (
+              <a
+                href={`/s/${surveyId}`}
+                onClick={(e) => {
+                  if (typeof navigateTo === 'function') {
+                    e.preventDefault();
+                    handleOpenVotedSurvey(surveyId, titleHint);
+                  }
+                }}
+                style={linkStyle}
+              >
+                <span>🗳️</span>
+                <span>このアンケートを見る ▶</span>
+              </a>
+            ) : titleHint ? (
+              <button
+                type="button"
+                onClick={() => handleOpenVotedSurvey(null, titleHint)}
+                style={linkStyle}
+              >
+                <span>🗳️</span>
+                <span>このアンケートを見る ▶</span>
+              </button>
+            ) : null}
+          </div>
+        );
+      }
+
       // パースできなかった場合のフォールバック（速報タグ付き）
       return (
         <div style={{ margin: '4px 0 6px 0', fontSize: '0.85rem' }}>
@@ -506,6 +579,39 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
     );
   };
 
+  // 🗳️ 投票速報から該当アンケートページを開く（[[SURVEY_ID:...]] 無しの過去ログはタイトル前方一致で検索）
+  const handleOpenVotedSurvey = async (surveyId, titleHint) => {
+    if (surveyId) {
+      if (typeof navigateTo === 'function') {
+        navigateTo('details', { id: Number(surveyId), title: titleHint || '' });
+      } else {
+        window.location.href = `/s/${surveyId}`;
+      }
+      return;
+    }
+    const cleanHint = String(titleHint || '').replace(/…$/, '').trim();
+    if (!cleanHint) return;
+    try {
+      const { data } = await supabase
+        .from('surveys')
+        .select('id,title,description,category,tags,visibility,image_url,likes_count,total_votes,is_official,created_at,deadline,source_published_at,view_count,comment_count')
+        .eq('visibility', 'public')
+        .ilike('title', `${cleanHint}%`)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (data && data.id) {
+        if (typeof navigateTo === 'function') {
+          navigateTo('details', data);
+        } else {
+          window.location.href = `/s/${data.id}`;
+        }
+      }
+    } catch {
+      // ignore lookup error
+    }
+  };
+
   // 💖 いいねを押す (トグル式)
   const handleLike = async (post) => {
     const isLiked = likedIds.has(post.id);
@@ -537,9 +643,11 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
 
   const rawFilteredPosts = posts.filter(p => {
     if (p.name && p.name.includes('実況')) return false;
-    const isNews = isNewsContent(p.content);
-    if (timelineTab === 'chat') return !isNews;
-    if (timelineTab === 'news') return isNews;
+    const isVote = isVoteContent(p.content);
+    const isGameNews = isGameNewsContent(p.content);
+    if (timelineTab === 'chat') return !isVote && !isGameNews;
+    if (timelineTab === 'vote') return isVote;
+    if (timelineTab === 'news') return isGameNews;
     return true;
   });
 
@@ -583,7 +691,8 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
 
   const displayedPosts = rawFilteredPosts.filter(p => !attachedReplyIds.has(p.id));
 
-  const newsCount = posts.filter(p => !p.name?.includes('実況') && isNewsContent(p.content)).length;
+  const voteCount = posts.filter(p => !p.name?.includes('実況') && isVoteContent(p.content)).length;
+  const newsCount = posts.filter(p => !p.name?.includes('実況') && isGameNewsContent(p.content)).length;
   const chatCount = posts.filter(p => !p.name?.includes('実況') && !attachedReplyIds.has(p.id) && typeof p.content === 'string' && !isNewsContent(p.content)).length;
 
   return (
@@ -653,10 +762,10 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
           onClick={() => setTimelineTab('chat')}
           style={{
             flex: 1,
-            padding: '6px 4px',
+            padding: '6px 3px',
             border: 'none',
             borderRadius: '8px',
-            fontSize: '0.78rem',
+            fontSize: '0.73rem',
             fontWeight: timelineTab === 'chat' ? '800' : '600',
             background: timelineTab === 'chat' ? '#ffffff' : 'transparent',
             color: timelineTab === 'chat' ? '#1e293b' : '#64748b',
@@ -666,18 +775,52 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '4px'
+            gap: '3px',
+            whiteSpace: 'nowrap'
           }}
         >
           <span>💬 つぶやき</span>
           {chatCount > 0 && (
             <span style={{
-              fontSize: '0.65rem',
-              padding: '1px 5px',
+              fontSize: '0.62rem',
+              padding: '1px 4px',
               borderRadius: '8px',
-              background: timelineTab === 'chat' ? '#e2e8f0' : '#e2e8f0',
+              background: '#e2e8f0',
               color: '#475569'
             }}>{chatCount}</span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTimelineTab('vote')}
+          style={{
+            flex: 1,
+            padding: '6px 3px',
+            border: 'none',
+            borderRadius: '8px',
+            fontSize: '0.73rem',
+            fontWeight: timelineTab === 'vote' ? '800' : '600',
+            background: timelineTab === 'vote' ? '#ffffff' : 'transparent',
+            color: timelineTab === 'vote' ? '#6d28d9' : '#64748b',
+            boxShadow: timelineTab === 'vote' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+            cursor: 'pointer',
+            transition: 'all 0.15s ease',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '3px',
+            whiteSpace: 'nowrap'
+          }}
+        >
+          <span>🗳️ 投票</span>
+          {voteCount > 0 && (
+            <span style={{
+              fontSize: '0.62rem',
+              padding: '1px 4px',
+              borderRadius: '8px',
+              background: timelineTab === 'vote' ? '#ede9fe' : '#e2e8f0',
+              color: timelineTab === 'vote' ? '#6d28d9' : '#475569'
+            }}>{voteCount}</span>
           )}
         </button>
         <button
@@ -685,10 +828,10 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
           onClick={() => setTimelineTab('news')}
           style={{
             flex: 1,
-            padding: '6px 4px',
+            padding: '6px 3px',
             border: 'none',
             borderRadius: '8px',
-            fontSize: '0.78rem',
+            fontSize: '0.73rem',
             fontWeight: timelineTab === 'news' ? '800' : '600',
             background: timelineTab === 'news' ? '#ffffff' : 'transparent',
             color: timelineTab === 'news' ? '#b45309' : '#64748b',
@@ -698,14 +841,15 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '4px'
+            gap: '3px',
+            whiteSpace: 'nowrap'
           }}
         >
           <span>🎰 速報</span>
           {newsCount > 0 && (
             <span style={{
-              fontSize: '0.65rem',
-              padding: '1px 5px',
+              fontSize: '0.62rem',
+              padding: '1px 4px',
               borderRadius: '8px',
               background: timelineTab === 'news' ? '#fef3c7' : '#e2e8f0',
               color: timelineTab === 'news' ? '#b45309' : '#475569'
@@ -716,16 +860,17 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
           type="button"
           onClick={() => setTimelineTab('all')}
           style={{
-            padding: '6px 10px',
+            padding: '6px 7px',
             border: 'none',
             borderRadius: '8px',
-            fontSize: '0.78rem',
+            fontSize: '0.73rem',
             fontWeight: timelineTab === 'all' ? '800' : '600',
             background: timelineTab === 'all' ? '#ffffff' : 'transparent',
             color: timelineTab === 'all' ? '#1e293b' : '#64748b',
             boxShadow: timelineTab === 'all' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
             cursor: 'pointer',
-            transition: 'all 0.15s ease'
+            transition: 'all 0.15s ease',
+            whiteSpace: 'nowrap'
           }}
         >
           すべて
@@ -750,13 +895,16 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
             読み込み中…🐰
           </div>
         ) : displayedPosts.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '20px', color: '#94a3b8', fontSize: '0.85rem' }}>
-            {timelineTab === 'news'
-              ? 'まだ速報はないらび…🎰\nガチャやパトロールでURを狙ってみてね！'
-              : 'まだつぶやきがないらび…🥕\n最初の一言を残してみてね！'}
+          <div style={{ textAlign: 'center', padding: '20px', color: '#94a3b8', fontSize: '0.85rem', whiteSpace: 'pre-line' }}>
+            {timelineTab === 'vote'
+              ? 'まだ投票速報はないらび…🗳️\n気になるアンケートに投票するとここに届くよ！'
+              : timelineTab === 'news'
+                ? 'まだ速報はないらび…🎰\nガチャやパトロールでURを狙ってみてね！'
+                : 'まだつぶやきがないらび…🥕\n最初の一言を残してみてね！'}
           </div>
         ) : displayedPosts.map(p => {
           const isNews = isNewsContent(p.content);
+          const isVote = isVoteContent(p.content);
           const isOfficialPost = isOfficialRabiPost(p);
           const displayName = isOfficialPost ? 'らびたん🐰' : p.name;
           const attachedReplies = repliesByParentId.get(Number(p.id)) || [];
@@ -846,15 +994,19 @@ const SquareTimeline = ({ isActive = true, onUnreadChange }) => {
                     {isNews && (
                       <span style={{
                         fontSize: '0.65rem',
-                        background: 'linear-gradient(90deg, #f59e0b, #d97706)',
+                        background: isVote
+                          ? 'linear-gradient(90deg, #8b5cf6, #6d28d9)'
+                          : 'linear-gradient(90deg, #f59e0b, #d97706)',
                         color: '#fff',
                         padding: '1px 6px',
                         borderRadius: '10px',
                         fontWeight: 'bold',
                         letterSpacing: '0.02em',
                         flexShrink: 0,
-                        boxShadow: '0 1px 4px rgba(217, 119, 6, 0.3)'
-                      }}>✦ 速報</span>
+                        boxShadow: isVote
+                          ? '0 1px 4px rgba(109, 40, 217, 0.3)'
+                          : '0 1px 4px rgba(217, 119, 6, 0.3)'
+                      }}>{isVote ? '✦ 投票' : '✦ 速報'}</span>
                     )}
                     <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>・{timeAgo(p.created_at)}</span>
                   </div>
