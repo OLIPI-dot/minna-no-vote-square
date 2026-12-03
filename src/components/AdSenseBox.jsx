@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
 
+// ⏸️ もしもアフィリエイト（楽天）を一時お休み中（再開時は true に戻すだけでOK）
+const ENABLE_MOSHIMO_AFFILIATE = false;
+
 const MOSHIMO_RAKUTEN_A_ID = '5913984';
 const MOSHIMO_RAKUTEN_P_ID = '54';
 const MOSHIMO_RAKUTEN_PC_ID = '54';
@@ -292,6 +295,7 @@ const AdSenseBox = ({ slot, format = 'auto', affiliateType = null, tags = [], ti
   };
   
   useEffect(() => {
+    if (!ENABLE_MOSHIMO_AFFILIATE && affiliateType !== 'ofuse') return;
     // 🚀 TBT大幅改善: AdSense読み込みを 3000ms 遅延させて初期表示のJSブロックを回避するらび！
     const timerId = setTimeout(() => {
       const initAd = () => {
@@ -318,6 +322,10 @@ const AdSenseBox = ({ slot, format = 'auto', affiliateType = null, tags = [], ti
     ? MOSHIMO_RAKUTEN_EASYLINK_PL_ID
     : (primaryKeyword ? MOSHIMO_RAKUTEN_DOKODEMO_PL_ID : MOSHIMO_RAKUTEN_TEXT_PL_ID);
   const impressionUrl = `https://i.moshimo.com/af/i/impression?a_id=${MOSHIMO_RAKUTEN_A_ID}&p_id=${MOSHIMO_RAKUTEN_P_ID}&pc_id=${MOSHIMO_RAKUTEN_PC_ID}&pl_id=${impressionPlId}`;
+
+  if (!ENABLE_MOSHIMO_AFFILIATE && affiliateType !== 'ofuse') {
+    return null;
+  }
 
   return (
     <div className="rabi-recommend-wrapper" style={{ width: '100%' }}>
