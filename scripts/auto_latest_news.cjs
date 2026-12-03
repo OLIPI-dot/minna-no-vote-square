@@ -23,12 +23,37 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 
 const IS_DRY_RUN = process.argv.includes('--dry-run');
 const LOG_FILE = path.join(__dirname, '..', 'labi_auto_post.log');
+const BOT_STATUS_NAME = '[[LABI_AUTO_POST_STATUS_実況]]';
 
 function log(msg) {
     const timestamp = new Date().toLocaleString('ja-JP');
     const logMsg = `[${timestamp}] ${msg}\n`;
     console.log(msg);
     fs.appendFileSync(LOG_FILE, logMsg);
+}
+
+async function recordBotStatus({ status, postedCount, reason, titles = [] }) {
+    if (IS_DRY_RUN) return;
+    try {
+        const payload = {
+            ran_at: new Date().toISOString(),
+            status,
+            posted_count: postedCount,
+            reason,
+            model: 'gemini-3.6-flash',
+            titles: Array.isArray(titles) ? titles.slice(0, 5) : []
+        };
+        const { error } = await supabase.from('timeline_posts').insert([{
+            name: BOT_STATUS_NAME,
+            avatar: '🤖',
+            content: JSON.stringify(payload)
+        }]);
+        if (error) {
+            log(`⚠️ 実行メモの記録をスキップ: ${error.message}`);
+        }
+    } catch (e) {
+        log(`⚠️ 実行メモの記録エラー: ${e.message}`);
+    }
 }
 
 const RSS_FEEDS = [
@@ -630,6 +655,7 @@ async function startAutoPosting() {
     const recentNormTitles = new Set(recentSurveys?.map(s => normalize(s.title)) || []);
 
     let count = 0;
+    const runPostedTitles = [];
     let attemptCount = 0;
     const POST_LIMIT = 5; // 1回5件へ増量！ (1日4回実行で合計最大20本/日) 🥕
     const MAX_ATTEMPTS = 25; // 5件確実に確保できるよう試行回数上限を25回に拡張
@@ -761,6 +787,7 @@ async function startAutoPosting() {
             
             postedCategories.add(cat);
             postedTitles.push(news.title); // 今回採用したタイトルを話題ブロック用に追加
+            runPostedTitles.push(news.title);
             count++;
             
             // 🛡️ API制限(429/RPM=5)を確実に回避するため、次の記事に行く前に13秒間待機する
@@ -770,17 +797,46 @@ async function startAutoPosting() {
             }
         } catch (e) { log(`❌ 投稿失敗: ${e.message}`); }
     }
-    if (count === 0) {
+    let finalStatus = 'posted';
+    let finalReason = `${count}件投稿しました✨`;
+
+    if (count > 0) {
+        if (global.isServiceOverloaded) {
+            finalReason = `${count}件投稿（途中でGemini混雑のため終了）`;
+        } else if (global.isQuotaExceeded) {
+            finalReason = `${count}件投稿（途中で無料枠上限のため終了）`;
+        } else if (global.isTimeBudgetHit) {
+            finalReason = `${count}件投稿（時間上限のため終了）`;
+        }
+    } else {
         if (global.isQuotaExceeded) {
+            finalStatus = 'quota';
+            finalReason = '本日のAPI無料枠（20回）到達のためお休み';
             log(`🍵 本日のAPI無料枠（20回）を使い切っているため、この回はお休みして正常終了しますらび！`);
         } else if (global.isServiceOverloaded) {
+            finalStatus = 'overloaded';
+            finalReason = 'Gemini混雑（503）のため温存してお休み';
             log(`🍵 Gemini側が混雑（503）していたため、無料枠を温存してお休みしましたらび！`);
         } else if (global.isTimeBudgetHit) {
+            finalStatus = 'timeout';
+            finalReason = 'Gemini応答待ち上限のためお休み';
             log(`🍵 Gemini側が混み合っていて時間内に投稿できなかったため、この回はお休みして正常終了しますらび！`);
         } else {
+            finalStatus = 'empty';
+            finalReason = '新規の投稿対象なし・スキップ（0件）';
             log(`❌ 投稿件数が0件だったため、エラーとして異常終了します。`);
-            process.exit(1);
         }
+    }
+
+    await recordBotStatus({
+        status: finalStatus,
+        postedCount: count,
+        reason: finalReason,
+        titles: runPostedTitles
+    });
+
+    if (count === 0 && !global.isQuotaExceeded && !global.isServiceOverloaded && !global.isTimeBudgetHit) {
+        process.exit(1);
     }
     log(`✨ 自動投稿完了らび！`);
 }

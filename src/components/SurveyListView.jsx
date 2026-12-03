@@ -62,6 +62,63 @@ const SurveyListView = ({
   const ITEMS_PER_PAGE = viewMode === 'grid' ? 40 : 20;
   const listRef = React.useRef(null);
   const [copyStatus, setCopyStatus] = React.useState('📜 タイトルをコピー');
+  const [botStatusList, setBotStatusList] = React.useState([]);
+  const [showBotStatusHistory, setShowBotStatusHistory] = React.useState(false);
+
+  // 🐰 管理者（おりぴさん）限定：直近の自動投稿状況メモを裏でそっと取得する
+  React.useEffect(() => {
+    if (!isAdmin || !supabase) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const { data, error } = await supabase
+          .from('timeline_posts')
+          .select('id, content, created_at')
+          .eq('name', '[[LABI_AUTO_POST_STATUS_実況]]')
+          .order('created_at', { ascending: false })
+          .limit(5);
+        if (cancelled || error || !Array.isArray(data)) return;
+        const parsed = data.map(row => {
+          let info = {};
+          try { info = JSON.parse(row.content || '{}'); } catch {}
+          return {
+            id: row.id,
+            ran_at: info.ran_at || row.created_at,
+            status: info.status || 'info',
+            posted_count: typeof info.posted_count === 'number' ? info.posted_count : 0,
+            reason: info.reason || '',
+            titles: Array.isArray(info.titles) ? info.titles : []
+          };
+        }).filter(item => item.reason);
+        setBotStatusList(parsed);
+      } catch {
+        // ignore
+      }
+    }, 900);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isAdmin, supabase]);
+
+  const formatBotRunTime = (iso) => {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      const parts = new Intl.DateTimeFormat('ja-JP', {
+        timeZone: 'Asia/Tokyo',
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).formatToParts(d);
+      const get = (t) => parts.find(p => p.type === t)?.value || '';
+      return `${get('month')}/${get('day')} ${get('hour')}:${get('minute')}`;
+    } catch {
+      return '';
+    }
+  };
 
   // スクロール時はボワンと出たプレビュー窓をサッと閉じる
   React.useEffect(() => {
@@ -272,7 +329,7 @@ const SurveyListView = ({
           .sort((a, b) => (count[b] - count[a]) || (score[b] - score[a]))
           .slice(0, 14);
         setTrendingTags(tags);
-        try { localStorage.setItem('min_ake_cached_trending_tags_v1', JSON.stringify(tags)); } catch {}
+        try { localStorage.setItem('min_ake_cached_trending_tags_v1', JSON.stringify(tags)); } catch { }
       });
     return () => { cancelled = true; };
   }, [supabase]);
@@ -430,6 +487,99 @@ const SurveyListView = ({
       </button>
 
       {!user && <SiteConceptSection totalVotes={totalVotes} onLogin={handleGoogleLogin} />}
+
+      {/* 🐰 管理者専用：直近の自動投稿ひとことメモ */}
+      {isAdmin && botStatusList.length > 0 && (() => {
+        const latest = botStatusList[0];
+        const isPosted = latest.status === 'posted';
+        const isPaused = ['overloaded', 'quota', 'timeout'].includes(latest.status);
+        const icon = isPosted ? '✨' : isPaused ? '🍵' : '🐰';
+        const reasonText = latest.posted_count === 0 && !latest.reason.includes('0件')
+          ? `${latest.reason}（0件）`
+          : latest.reason;
+        const bg = isPosted
+          ? 'linear-gradient(135deg, #f5f3ff 0%, #ecfeff 100%)'
+          : 'linear-gradient(135deg, #fffbeb 0%, #fff7ed 100%)';
+        const borderColor = isPosted ? '#ddd6fe' : '#fde68a';
+        const textColor = isPosted ? '#5b21b6' : '#92400e';
+
+        return (
+          <div style={{
+            marginBottom: '14px',
+            borderRadius: '14px',
+            background: bg,
+            border: `1px solid ${borderColor}`,
+            padding: '8px 12px',
+            fontSize: '0.8rem',
+            color: textColor,
+            boxShadow: '0 2px 6px rgba(15, 23, 42, 0.03)'
+          }}>
+            <button
+              type="button"
+              onClick={() => botStatusList.length > 1 && setShowBotStatusHistory(prev => !prev)}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                color: 'inherit',
+                font: 'inherit',
+                textAlign: 'left',
+                cursor: botStatusList.length > 1 ? 'pointer' : 'default'
+              }}
+            >
+              <span style={{ lineHeight: 1.45, fontWeight: '700' }}>
+                {icon} 自動投稿メモ（{formatBotRunTime(latest.ran_at)}）：{reasonText}
+              </span>
+              {botStatusList.length > 1 && (
+                <span style={{ fontSize: '0.72rem', opacity: 0.75, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  {showBotStatusHistory ? '閉じる ▲' : '履歴 ▼'}
+                </span>
+              )}
+            </button>
+            {showBotStatusHistory && botStatusList.length > 1 && (
+              <div style={{
+                marginTop: '8px',
+                paddingTop: '8px',
+                borderTop: `1px dashed ${borderColor}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+                fontSize: '0.75rem'
+              }}>
+                {botStatusList.map((item) => {
+                  const itemIcon = item.status === 'posted'
+                    ? '✨'
+                    : ['overloaded', 'quota', 'timeout'].includes(item.status) ? '🍵' : '🐰';
+                  const itemReason = item.posted_count === 0 && !item.reason.includes('0件')
+                    ? `${item.reason}（0件）`
+                    : item.reason;
+                  return (
+                    <div key={item.id || item.ran_at} style={{ lineHeight: 1.4 }}>
+                      <div style={{ fontWeight: '700' }}>
+                        {itemIcon} {formatBotRunTime(item.ran_at)}：{itemReason}
+                      </div>
+                      {item.titles && item.titles.length > 0 && (
+                        <div style={{ paddingLeft: '18px', opacity: 0.78, fontSize: '0.72rem' }}>
+                          {item.titles.map((t, i) => (
+                            <div key={i} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              ・{t}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* 🔍 検索 */}
       <div className="search-container">
@@ -611,51 +761,51 @@ const SurveyListView = ({
 
       {/* 🏷️ 話題のタグバー（おりぴさんリクエスト）：0件のときは表示しない */}
       {displayTags.length > 0 && (
-      <div className="tag-filter-bar" style={{
-        display: 'flex', overflowX: 'auto', gap: '10px', padding: '8px 10px 16px',
-        marginTop: '-4px', marginBottom: '5px', WebkitOverflowScrolling: 'touch',
-        scrollSnapType: 'x proximity',
-        scrollbarWidth: 'thin'
-      }}>
-        {displayTags.map(tag => (
-          <span
-            key={tag}
-            className={`tag-bubble ${filterTag === tag ? 'active' : ''}`}
-            style={{
-              cursor: 'pointer',
-              padding: '8px 18px',
-              borderRadius: '25px',
-              fontSize: '0.82rem',
-              fontWeight: '900',
-              whiteSpace: 'nowrap',
-              transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-              background: filterTag === tag ? 'linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)' : 'linear-gradient(180deg, #ffffff 0%, #f5f3ff 100%)',
-              color: filterTag === tag ? '#fff' : '#6d28d9',
-              borderWidth: filterTag === tag ? '0px' : '1.5px 1.5px 3px 1.5px',
-              borderStyle: 'solid',
-              borderColor: filterTag === tag ? 'transparent' : '#ddd6fe #ddd6fe #c4b5fd #ddd6fe',
-              boxShadow: filterTag === tag ? '0 4px 12px rgba(139, 92, 246, 0.28)' : '0 2px 6px rgba(124, 58, 237, 0.08)',
-              transform: filterTag === tag ? 'scale(1.05)' : 'scale(1)',
-              scrollSnapAlign: 'start',
-              flex: '0 0 auto'
-            }}
-            onClick={() => {
-              const nextTag = filterTag === tag ? '' : tag;
-              setFilterTag(nextTag);
-              if (typeof setCurrentPage === 'function') setCurrentPage(1);
-              const url = new URL(window.location.href);
-              if (nextTag) url.searchParams.set('t', nextTag);
-              else url.searchParams.delete('t');
-              url.searchParams.delete('c');
-              url.searchParams.delete('s');
-              url.searchParams.delete('page');
-              window.history.pushState({ view: 'list' }, '', url);
-            }}
-          >
-            #{tag}
-          </span>
-        ))}
-        <style>{`
+        <div className="tag-filter-bar" style={{
+          display: 'flex', overflowX: 'auto', gap: '10px', padding: '8px 10px 16px',
+          marginTop: '-4px', marginBottom: '5px', WebkitOverflowScrolling: 'touch',
+          scrollSnapType: 'x proximity',
+          scrollbarWidth: 'thin'
+        }}>
+          {displayTags.map(tag => (
+            <span
+              key={tag}
+              className={`tag-bubble ${filterTag === tag ? 'active' : ''}`}
+              style={{
+                cursor: 'pointer',
+                padding: '8px 18px',
+                borderRadius: '25px',
+                fontSize: '0.82rem',
+                fontWeight: '900',
+                whiteSpace: 'nowrap',
+                transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+                background: filterTag === tag ? 'linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)' : 'linear-gradient(180deg, #ffffff 0%, #f5f3ff 100%)',
+                color: filterTag === tag ? '#fff' : '#6d28d9',
+                borderWidth: filterTag === tag ? '0px' : '1.5px 1.5px 3px 1.5px',
+                borderStyle: 'solid',
+                borderColor: filterTag === tag ? 'transparent' : '#ddd6fe #ddd6fe #c4b5fd #ddd6fe',
+                boxShadow: filterTag === tag ? '0 4px 12px rgba(139, 92, 246, 0.28)' : '0 2px 6px rgba(124, 58, 237, 0.08)',
+                transform: filterTag === tag ? 'scale(1.05)' : 'scale(1)',
+                scrollSnapAlign: 'start',
+                flex: '0 0 auto'
+              }}
+              onClick={() => {
+                const nextTag = filterTag === tag ? '' : tag;
+                setFilterTag(nextTag);
+                if (typeof setCurrentPage === 'function') setCurrentPage(1);
+                const url = new URL(window.location.href);
+                if (nextTag) url.searchParams.set('t', nextTag);
+                else url.searchParams.delete('t');
+                url.searchParams.delete('c');
+                url.searchParams.delete('s');
+                url.searchParams.delete('page');
+                window.history.pushState({ view: 'list' }, '', url);
+              }}
+            >
+              #{tag}
+            </span>
+          ))}
+          <style>{`
           .tag-filter-bar::-webkit-scrollbar { height: 14px; }
           .tag-filter-bar::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 10px; }
           .tag-filter-bar::-webkit-scrollbar-thumb { 
@@ -666,7 +816,7 @@ const SurveyListView = ({
           }
           .tag-filter-bar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
         `}</style>
-      </div>
+        </div>
       )}
 
       {/* ✨ あなたへのおすすめセクション (新着トップ表示時のみ表示し、タブ切替時は一覧がすぐ見えるようにするらび！) */}
@@ -687,56 +837,56 @@ const SurveyListView = ({
       <div id="survey-list-header-anchor" className="official-tab-navigation" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px', marginBottom: '16px', borderBottom: '2px solid #f1f5f9', width: '100%', boxSizing: 'border-box', height: '44px', overflow: 'visible' }}>
         {/* 左側：タブ（スマホでも見切れないよう最適化） */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flex: 1, minWidth: 0, overflowX: 'auto', scrollbarWidth: 'none', WebkitOverflowScrolling: 'touch' }}>
-        {!['mine', 'watching'].includes(sortMode) ? (
-          <>
-            <button
-              onClick={() => {
-                setActiveTab('official');
-                if (typeof setCurrentPage === 'function') setCurrentPage(1);
-              }}
-              className={`tab-btn ${activeTab === 'official' ? 'active' : ''}`}
-              style={{
-                padding: '4px 6px', fontWeight: 'bold',
-                color: activeTab === 'official' ? '#8b5cf6' : '#94a3b8',
-                background: 'none', border: 'none',
-                borderBottom: activeTab === 'official' ? '3px solid #8b5cf6' : '3px solid transparent',
-                cursor: 'pointer', transition: 'all 0.2s',
-                whiteSpace: 'nowrap', flexShrink: 0, fontSize: '0.75rem',
-                display: 'inline-flex', alignItems: 'center', gap: '2px'
-              }}
-            >
-              <span>📢</span>
-              <span className="tab-label-full">公式・ニュース</span>
-              <span className="tab-label-short">公式</span>
-              <span className="tab-count" style={{ fontSize: '0.65rem', opacity: 0.85 }}>({totalOfficialCount})</span>
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('user');
-                if (typeof setCurrentPage === 'function') setCurrentPage(1);
-              }}
-              className={`tab-btn ${activeTab === 'user' ? 'active' : ''}`}
-              style={{
-                padding: '4px 6px', fontWeight: 'bold',
-                color: activeTab === 'user' ? '#8b5cf6' : '#94a3b8',
-                background: 'none', border: 'none',
-                borderBottom: activeTab === 'user' ? '3px solid #8b5cf6' : '3px solid transparent',
-                cursor: 'pointer', transition: 'all 0.2s',
-                whiteSpace: 'nowrap', flexShrink: 0, fontSize: '0.75rem',
-                display: 'inline-flex', alignItems: 'center', gap: '2px'
-              }}
-            >
-              <span>👥</span>
-              <span className="tab-label-full">みんなの投稿</span>
-              <span className="tab-label-short">投稿</span>
-              <span className="tab-count" style={{ fontSize: '0.65rem', opacity: 0.85 }}>({totalUserCount})</span>
-            </button>
-          </>
-        ) : (
-          <div style={{ fontSize: '0.85rem', fontWeight: 'bold', color: '#475569', whiteSpace: 'nowrap' }}>
-            {sortMode === 'mine' ? '👤 あなたのアンケート' : '⭐ ウォッチ中のアンケート（終了後3日で自動整理）'}
-          </div>
-        )}
+          {!['mine', 'watching'].includes(sortMode) ? (
+            <>
+              <button
+                onClick={() => {
+                  setActiveTab('official');
+                  if (typeof setCurrentPage === 'function') setCurrentPage(1);
+                }}
+                className={`tab-btn ${activeTab === 'official' ? 'active' : ''}`}
+                style={{
+                  padding: '4px 6px', fontWeight: 'bold',
+                  color: activeTab === 'official' ? '#8b5cf6' : '#94a3b8',
+                  background: 'none', border: 'none',
+                  borderBottom: activeTab === 'official' ? '3px solid #8b5cf6' : '3px solid transparent',
+                  cursor: 'pointer', transition: 'all 0.2s',
+                  whiteSpace: 'nowrap', flexShrink: 0, fontSize: '0.75rem',
+                  display: 'inline-flex', alignItems: 'center', gap: '2px'
+                }}
+              >
+                <span>📢</span>
+                <span className="tab-label-full">公式・ニュース</span>
+                <span className="tab-label-short">公式</span>
+                <span className="tab-count" style={{ fontSize: '0.65rem', opacity: 0.85 }}>({totalOfficialCount})</span>
+              </button>
+              <button
+                onClick={() => {
+                  setActiveTab('user');
+                  if (typeof setCurrentPage === 'function') setCurrentPage(1);
+                }}
+                className={`tab-btn ${activeTab === 'user' ? 'active' : ''}`}
+                style={{
+                  padding: '4px 6px', fontWeight: 'bold',
+                  color: activeTab === 'user' ? '#8b5cf6' : '#94a3b8',
+                  background: 'none', border: 'none',
+                  borderBottom: activeTab === 'user' ? '3px solid #8b5cf6' : '3px solid transparent',
+                  cursor: 'pointer', transition: 'all 0.2s',
+                  whiteSpace: 'nowrap', flexShrink: 0, fontSize: '0.75rem',
+                  display: 'inline-flex', alignItems: 'center', gap: '2px'
+                }}
+              >
+                <span>👥</span>
+                <span className="tab-label-full">みんなの投稿</span>
+                <span className="tab-label-short">投稿</span>
+                <span className="tab-count" style={{ fontSize: '0.65rem', opacity: 0.85 }}>({totalUserCount})</span>
+              </button>
+            </>
+          ) : (
+            <div style={{ fontSize: '0.85rem', fontWeight: 'bold', color: '#475569', whiteSpace: 'nowrap' }}>
+              {sortMode === 'mine' ? '👤 あなたのアンケート' : '⭐ ウォッチ中のアンケート（終了後3日で自動整理）'}
+            </div>
+          )}
         </div>
 
         {/* 右側：更新ボタン ＆ レイアウト切替ボタン */}
@@ -848,8 +998,8 @@ const SurveyListView = ({
             ? finalItems.length
             : (activeTab === 'official' ? totalOfficialCount : totalUserCount);
           const totalPages = isMineOrWatching || sortMode === 'popular' ? Math.ceil(finalItems.length / ITEMS_PER_PAGE) : Math.ceil(countToUse / ITEMS_PER_PAGE);
-          
-          let currentItems = sortMode === 'popular' 
+
+          let currentItems = sortMode === 'popular'
             ? finalItems.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE)
             : finalItems;
 
@@ -870,7 +1020,7 @@ const SurveyListView = ({
                   <p style={{ fontSize: '0.95rem', color: '#64748b', marginBottom: '32px', lineHeight: '1.7', maxWidth: '400px', margin: '0 auto' }}>
                     あなたの気になる疑問や、みんなに聞いてみたいことを最初のアンケートにして投稿してみませんか？
                   </p>
-                  <button 
+                  <button
                     onClick={() => {
                       if (!user) {
                         alert("アンケートを作るにはログインが必要です🐰\n右下のメニューからログインしてね！");
@@ -974,20 +1124,20 @@ const SurveyListView = ({
                         onMouseEnter={(e) => handleCardMouseEnter(s, showFallback ? null : thumbSrc, catStyle, e.currentTarget)}
                         onMouseLeave={handleCardMouseLeave}
                         style={viewMode === 'list' ? {
-                        width: '160px',
-                        minWidth: '160px',
-                        maxWidth: '160px',
-                        height: '90px',
-                        minHeight: '90px',
-                        maxHeight: '90px',
-                        overflow: 'hidden',
-                        background: '#f1f5f9',
-                        flexShrink: 0,
-                        borderRadius: '8px',
-                        position: 'relative',
-                        display: 'block'
-                      } : { position: 'relative', width: '100%', aspectRatio: '16/9', overflow: 'hidden' }}>
-                        
+                          width: '160px',
+                          minWidth: '160px',
+                          maxWidth: '160px',
+                          height: '90px',
+                          minHeight: '90px',
+                          maxHeight: '90px',
+                          overflow: 'hidden',
+                          background: '#f1f5f9',
+                          flexShrink: 0,
+                          borderRadius: '8px',
+                          position: 'relative',
+                          display: 'block'
+                        } : { position: 'relative', width: '100%', aspectRatio: '16/9', overflow: 'hidden' }}>
+
                         {viewMode !== 'list' && (
                           <div className="category-icon-thumb placeholder-base" style={{
                             position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
@@ -1135,52 +1285,52 @@ const SurveyListView = ({
                             )}
                             {/* 下段：メタ情報（2段レイアウト） */}
                             <div className="list-item-meta-container" style={{ display: 'flex', flexDirection: 'column', gap: '4px', overflow: 'hidden', minWidth: 0, marginTop: '4px' }}>
-                                {/* 1段目（上段）：バッジ類 */}
-                                <div className="list-item-meta-upper survey-item-meta-row" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '5px' }}>
-                                  {showScoreBadge && <span className="popular-score-badge">{badgeLabel}</span>}
-                                  {isBrandNew(s.created_at) && !isEnded && (
-                                    <span style={{
-                                      background: 'linear-gradient(135deg, #ec4899 0%, #f43f5e 100%)',
-                                      color: '#ffffff',
-                                      fontSize: '0.62rem',
-                                      fontWeight: '900',
-                                      padding: '1px 5px',
-                                      borderRadius: '6px',
-                                      boxShadow: '0 1px 4px rgba(244, 63, 94, 0.35)',
-                                      letterSpacing: '0.02em',
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: '2px',
-                                      lineHeight: '1.2'
-                                    }}>
-                                      NEW
-                                    </span>
-                                  )}
-                                  <span className={`status-badge ${isEnded ? 'ended' : 'active'}`}>
-                                    {isEnded ? '終了' : '受付中'}
-                                  </span>
-                                  {typeof window !== 'undefined' && localStorage.getItem(`voted_survey_${s.id}`) && (
-                                    <span style={{
-                                      background: '#ede9fe',
-                                      color: '#6d28d9',
-                                      fontSize: '0.62rem',
-                                      fontWeight: '800',
-                                      padding: '1px 5px',
-                                      borderRadius: '6px',
-                                      border: '1px solid #ddd6fe',
-                                      lineHeight: '1.2'
-                                    }}>
-                                      ✅投票済
-                                    </span>
-                                  )}
-                                  <span className="survey-item-created-at" title={`作成日時: ${new Date(s.created_at).toLocaleString('ja-JP')}`} style={{
-                                    fontWeight: isBrandNew(s.created_at) ? '700' : 'normal',
-                                    color: isBrandNew(s.created_at) ? '#0284c7' : undefined
+                              {/* 1段目（上段）：バッジ類 */}
+                              <div className="list-item-meta-upper survey-item-meta-row" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '5px' }}>
+                                {showScoreBadge && <span className="popular-score-badge">{badgeLabel}</span>}
+                                {isBrandNew(s.created_at) && !isEnded && (
+                                  <span style={{
+                                    background: 'linear-gradient(135deg, #ec4899 0%, #f43f5e 100%)',
+                                    color: '#ffffff',
+                                    fontSize: '0.62rem',
+                                    fontWeight: '900',
+                                    padding: '1px 5px',
+                                    borderRadius: '6px',
+                                    boxShadow: '0 1px 4px rgba(244, 63, 94, 0.35)',
+                                    letterSpacing: '0.02em',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '2px',
+                                    lineHeight: '1.2'
                                   }}>
-                                    🐣{formatCreatedTime(s.created_at)}
+                                    NEW
                                   </span>
-                                  {s.deadline && <span className="survey-item-deadline">〆{new Date(s.deadline).toLocaleDateString('ja-JP', { month: '2-digit', day: '2-digit' })}</span>}
-                                </div>
+                                )}
+                                <span className={`status-badge ${isEnded ? 'ended' : 'active'}`}>
+                                  {isEnded ? '終了' : '受付中'}
+                                </span>
+                                {typeof window !== 'undefined' && localStorage.getItem(`voted_survey_${s.id}`) && (
+                                  <span style={{
+                                    background: '#ede9fe',
+                                    color: '#6d28d9',
+                                    fontSize: '0.62rem',
+                                    fontWeight: '800',
+                                    padding: '1px 5px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #ddd6fe',
+                                    lineHeight: '1.2'
+                                  }}>
+                                    ✅投票済
+                                  </span>
+                                )}
+                                <span className="survey-item-created-at" title={`作成日時: ${new Date(s.created_at).toLocaleString('ja-JP')}`} style={{
+                                  fontWeight: isBrandNew(s.created_at) ? '700' : 'normal',
+                                  color: isBrandNew(s.created_at) ? '#0284c7' : undefined
+                                }}>
+                                  🐣{formatCreatedTime(s.created_at)}
+                                </span>
+                                {s.deadline && <span className="survey-item-deadline">〆{new Date(s.deadline).toLocaleDateString('ja-JP', { month: '2-digit', day: '2-digit' })}</span>}
+                              </div>
                               {/* 2段目（下段）：リアクション数字類 */}
                               <div className="list-item-meta-lower survey-item-meta-row" style={{ display: 'flex', flexWrap: 'nowrap', whiteSpace: 'nowrap', gap: '8px', minWidth: 0 }}>
                                 <span className="survey-item-votes">🗳️{s.total_votes || 0}</span>
