@@ -5,7 +5,7 @@ import { supabase } from './supabaseClient';
 // 🚀 コンポーネントの遅延読み込みで初期バンドルを極限まで削るらび！
 import Sidebar from './components/Sidebar';
 import SurveyListView from './components/SurveyListView';
-import SurveyDetailView from './components/SurveyDetailView';
+const SurveyDetailView = lazy(() => import('./components/SurveyDetailView'));
 import SiteConceptSection from './components/SiteConceptSection';
 import AdSenseBox from './components/AdSenseBox';
 import CountdownTimer from './components/CountdownTimer';
@@ -27,7 +27,6 @@ import {
   SUBMISSION_COOLDOWN_MS,
   SCORE_VOTE_WEIGHT
 } from './constants';
-import { syncItemWithMaster } from './items';
 import './App.css';
 
 
@@ -462,10 +461,10 @@ function App() {
       if (!saved) return { weapon: null, armor: null, accessory: null, partner: null };
       const parsed = JSON.parse(saved);
       return {
-        weapon: parsed.weapon ? syncItemWithMaster(parsed.weapon) : null,
-        armor: parsed.armor ? syncItemWithMaster(parsed.armor) : null,
-        accessory: parsed.accessory ? syncItemWithMaster(parsed.accessory) : null,
-        partner: parsed.partner ? syncItemWithMaster(parsed.partner) : null,
+        weapon: parsed.weapon || null,
+        armor: parsed.armor || null,
+        accessory: parsed.accessory || null,
+        partner: parsed.partner || null,
       };
     } catch {
       return { weapon: null, armor: null, accessory: null, partner: null };
@@ -477,7 +476,7 @@ function App() {
       const saved = localStorage.getItem('min_ake_inventory');
       if (!saved) return [];
       const parsed = JSON.parse(saved);
-      return Array.isArray(parsed) ? parsed.map(syncItemWithMaster) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -584,12 +583,44 @@ function App() {
     }
   }, [inventory]);
 
+  // 🗡️ 装備・インベントリがある利用者の場合のみ、初期描画後にアイテムマスターデータを裏で最新補正する
+  useEffect(() => {
+    const hasEquip = Boolean(equipment?.weapon || equipment?.armor || equipment?.accessory || equipment?.partner);
+    const hasInv = Array.isArray(inventory) && inventory.length > 0;
+    if (!hasEquip && !hasInv) return;
+
+    const timer = setTimeout(async () => {
+      try {
+        const { syncItemWithMaster } = await import('./items');
+        const wasSyncing = isSyncingFromCloudRef.current;
+        isSyncingFromCloudRef.current = true;
+        try {
+          setEquipment(prev => ({
+            weapon: prev?.weapon ? syncItemWithMaster(prev.weapon) : null,
+            armor: prev?.armor ? syncItemWithMaster(prev.armor) : null,
+            accessory: prev?.accessory ? syncItemWithMaster(prev.accessory) : null,
+            partner: prev?.partner ? syncItemWithMaster(prev.partner) : null,
+          }));
+          setInventory(prev => (Array.isArray(prev) ? prev.map(syncItemWithMaster) : []));
+        } finally {
+          setTimeout(() => {
+            if (!wasSyncing) isSyncingFromCloudRef.current = false;
+          }, 0);
+        }
+      } catch {
+        // ignore
+      }
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, []);
+
   const hasProcessedLoginBonus = useRef(false);
   const lastTicketUpdateRef = useRef(0);
 
   useEffect(() => {
-    const handleAuthExp = (currentUser) => {
+    const handleAuthExp = async (currentUser) => {
       isSyncingFromCloudRef.current = true;
+      try {
       setUser(currentUser);
       const localExp = parseInt(localStorage.getItem('min_ake_exp') || '0', 10);
       const localTickets = parseInt(localStorage.getItem('min_ake_tickets') || '0', 10);
@@ -689,6 +720,11 @@ function App() {
         try { localEquip = JSON.parse(localStorage.getItem('min_ake_equipment') || '{}'); } catch (e) { }
         const hasLocalEquip = localEquip && (localEquip.weapon || localEquip.armor || localEquip.accessory || localEquip.partner);
         const hasDbEquip = dbEquipment && (dbEquipment.weapon || dbEquipment.armor || dbEquipment.accessory || dbEquipment.partner);
+        const hasDbInv = Array.isArray(dbInventory) && dbInventory.length > 0;
+        let syncItemWithMaster = null;
+        if (hasDbEquip || hasDbInv) {
+          ({ syncItemWithMaster } = await import('./items'));
+        }
 
         let finalEquip = localEquip || {};
 
@@ -729,7 +765,6 @@ function App() {
         let localInv = [];
         try { localInv = JSON.parse(localStorage.getItem('min_ake_inventory') || '[]'); } catch (e) { }
         const hasLocalInv = Array.isArray(localInv) && localInv.length > 0;
-        const hasDbInv = Array.isArray(dbInventory) && dbInventory.length > 0;
 
         if (hasLocalInv && !hasDbInv) {
           const activeEquippedIds = new Set(
@@ -849,9 +884,11 @@ function App() {
         setUserExp(newTotalExp);
         setGachaTickets(newTotalTickets);
       }
-      setTimeout(() => {
-        isSyncingFromCloudRef.current = false;
-      }, 0);
+      } finally {
+        setTimeout(() => {
+          isSyncingFromCloudRef.current = false;
+        }, 0);
+      }
     };
 
     // 🛡️ URLに含まれるOAuthトークン（#access_token）またはコード（?code）、エラーを確実に処理する魔法！

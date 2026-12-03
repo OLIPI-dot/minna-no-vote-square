@@ -1,6 +1,4 @@
 import React from 'react';
-import GachaMiniGame from './GachaMiniGame';
-import BattleMiniGame from './BattleMiniGame';
 import RecommendedSection from './RecommendedSection';
 import TrendingHeadline from './TrendingHeadline';
 import CategoryEyecatch from './CategoryEyecatch';

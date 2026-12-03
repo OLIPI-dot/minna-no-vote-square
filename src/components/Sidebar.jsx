@@ -1,15 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { supabase } from '../supabaseClient';
 import AdSenseBox from './AdSenseBox';
 import NinjaAdMaxBox from './NinjaAdMaxBox';
 import SquareTimeline from './SquareTimeline';
 import RecentComments from './RecentComments';
-import RaidBossMiniGame from './RaidBossMiniGame';
-import PatrolMiniGame from './PatrolMiniGame';
-import DungeonMiniGame from './DungeonMiniGame';
-import GachaMiniGame from './GachaMiniGame';
-import DictionaryModal from './DictionaryModal';
-import StatusModal from './StatusModal';
+const RaidBossMiniGame = lazy(() => import('./RaidBossMiniGame'));
+const PatrolMiniGame = lazy(() => import('./PatrolMiniGame'));
+const DungeonMiniGame = lazy(() => import('./DungeonMiniGame'));
+const GachaMiniGame = lazy(() => import('./GachaMiniGame'));
+const DictionaryModal = lazy(() => import('./DictionaryModal'));
+const StatusModal = lazy(() => import('./StatusModal'));
 import { CATEGORY_ICON_STYLE } from '../constants';
 
 const getCatColor = (cat) => {
@@ -76,6 +76,16 @@ const Sidebar = ({
   const [brokenRankImages, setBrokenRankImages] = useState(() => new Set());
   const [sidebarMainTab, setSidebarMainTab] = useState('ranking'); // 'ranking' | 'minque' | 'timeline'
   const [timelineUnread, setTimelineUnread] = useState(0); // 💬 広場タブの新着メッセージ数
+  const [hasOpenedMinque, setHasOpenedMinque] = useState(false);
+  const [openedMiniqueTabs, setOpenedMiniqueTabs] = useState({ patrol: true });
+
+  useEffect(() => {
+    if (sidebarMainTab === 'minque') setHasOpenedMinque(true);
+  }, [sidebarMainTab]);
+
+  useEffect(() => {
+    setOpenedMiniqueTabs(prev => (prev[miniqueTab] ? prev : { ...prev, [miniqueTab]: true }));
+  }, [miniqueTab]);
 
   useEffect(() => {
     // ☁️ 1. まずSupabaseに保存されたカスタムネームがあるか確認
@@ -596,75 +606,83 @@ const Sidebar = ({
             </div>
 
             <div style={{ minHeight: '300px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: miniqueTab === 'patrol' ? 'block' : 'none' }}>
-                <PatrolMiniGame 
-                  userLevel={levelInfo?.level || 1} 
-                  userExp={userExp}
-                  levelInfo={levelInfo}
-                  addExp={addExp} 
-                  gachaTickets={gachaTickets}
-                  addTickets={addTickets}
-                  equipment={equipment}
-                  setEquipment={setEquipment}
-                  inventory={inventory}
-                  setInventory={setInventory}
-                  globalOnlineCount={globalOnlineCount}
-                  encounteredEnemies={encounteredEnemies}
-                  setEncounteredEnemies={setEncounteredEnemies}
-                  user={user}
-                />
-              </div>
-
-              <div style={{ display: miniqueTab === 'dungeon' ? 'block' : 'none' }}>
-                <DungeonMiniGame 
-                  userLevel={levelInfo?.level || 1} 
-                  userExp={userExp}
-                  levelInfo={levelInfo}
-                  addExp={addExp} 
-                  gachaTickets={gachaTickets}
-                  addTickets={addTickets}
-                  equipment={equipment}
-                  setEquipment={setEquipment}
-                  inventory={inventory}
-                  setInventory={setInventory}
-                  encounteredEnemies={encounteredEnemies}
-                  setEncounteredEnemies={setEncounteredEnemies}
-                  user={user}
-                  hn={hn}
-                />
-              </div>
-
-              {miniqueTab === 'raid' && (
-                <div>
-                  <RaidBossMiniGame 
-                    userLevel={levelInfo?.level || 1}
-                    userExp={userExp}
-                    addExp={addExp}
-                    gachaTickets={gachaTickets}
-                    addTickets={addTickets}
-                    equipment={equipment}
-                    user={user}
-                    hn={hn}
-                    globalOnlineCount={globalOnlineCount}
-                  />
+              <Suspense fallback={<div style={{ padding: '24px', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>読み込み中...🐰</div>}>
+                <div style={{ display: miniqueTab === 'patrol' ? 'block' : 'none' }}>
+                  {hasOpenedMinque && openedMiniqueTabs.patrol && (
+                    <PatrolMiniGame 
+                      userLevel={levelInfo?.level || 1} 
+                      userExp={userExp}
+                      levelInfo={levelInfo}
+                      addExp={addExp} 
+                      gachaTickets={gachaTickets}
+                      addTickets={addTickets}
+                      equipment={equipment}
+                      setEquipment={setEquipment}
+                      inventory={inventory}
+                      setInventory={setInventory}
+                      globalOnlineCount={globalOnlineCount}
+                      encounteredEnemies={encounteredEnemies}
+                      setEncounteredEnemies={setEncounteredEnemies}
+                      user={user}
+                    />
+                  )}
                 </div>
-              )}
 
-              <div style={{ display: miniqueTab === 'gacha' ? 'block' : 'none' }}>
-                <GachaMiniGame 
-                  userLevel={levelInfo?.level || 1}
-                  gachaTickets={gachaTickets} 
-                  addTickets={addTickets} 
-                  equipment={equipment} 
-                  setEquipment={setEquipment} 
-                  addExp={addExp}
-                  inventory={inventory}
-                  setInventory={setInventory}
-                  acquiredItems={acquiredItems}
-                  setAcquiredItems={setAcquiredItems}
-                  hn={hn}
-                />
-              </div>
+                <div style={{ display: miniqueTab === 'dungeon' ? 'block' : 'none' }}>
+                  {hasOpenedMinque && openedMiniqueTabs.dungeon && (
+                    <DungeonMiniGame 
+                      userLevel={levelInfo?.level || 1} 
+                      userExp={userExp}
+                      levelInfo={levelInfo}
+                      addExp={addExp} 
+                      gachaTickets={gachaTickets}
+                      addTickets={addTickets}
+                      equipment={equipment}
+                      setEquipment={setEquipment}
+                      inventory={inventory}
+                      setInventory={setInventory}
+                      encounteredEnemies={encounteredEnemies}
+                      setEncounteredEnemies={setEncounteredEnemies}
+                      user={user}
+                      hn={hn}
+                    />
+                  )}
+                </div>
+
+                {hasOpenedMinque && miniqueTab === 'raid' && (
+                  <div>
+                    <RaidBossMiniGame 
+                      userLevel={levelInfo?.level || 1}
+                      userExp={userExp}
+                      addExp={addExp}
+                      gachaTickets={gachaTickets}
+                      addTickets={addTickets}
+                      equipment={equipment}
+                      user={user}
+                      hn={hn}
+                      globalOnlineCount={globalOnlineCount}
+                    />
+                  </div>
+                )}
+
+                <div style={{ display: miniqueTab === 'gacha' ? 'block' : 'none' }}>
+                  {hasOpenedMinque && openedMiniqueTabs.gacha && (
+                    <GachaMiniGame 
+                      userLevel={levelInfo?.level || 1}
+                      gachaTickets={gachaTickets} 
+                      addTickets={addTickets} 
+                      equipment={equipment} 
+                      setEquipment={setEquipment} 
+                      addExp={addExp}
+                      inventory={inventory}
+                      setInventory={setInventory}
+                      acquiredItems={acquiredItems}
+                      setAcquiredItems={setAcquiredItems}
+                      hn={hn}
+                    />
+                  )}
+                </div>
+              </Suspense>
             </div>
           </div>
         </div>
@@ -679,22 +697,30 @@ const Sidebar = ({
         <NinjaAdMaxBox />
       </div>
 
-      <DictionaryModal 
-        isOpen={isDictionaryOpen} 
-        onClose={() => setIsDictionaryOpen(false)} 
-        acquiredItems={acquiredItems} 
-        encounteredEnemies={encounteredEnemies} 
-      />
+      {isDictionaryOpen && (
+        <Suspense fallback={null}>
+          <DictionaryModal 
+            isOpen={isDictionaryOpen} 
+            onClose={() => setIsDictionaryOpen(false)} 
+            acquiredItems={acquiredItems} 
+            encounteredEnemies={encounteredEnemies} 
+          />
+        </Suspense>
+      )}
 
-      <StatusModal
-        isOpen={isStatusOpen}
-        onClose={() => setIsStatusOpen(false)}
-        userLevel={levelInfo?.level || 1}
-        userExp={userExp || 0}
-        levelInfo={levelInfo}
-        hn={hn}
-        equipment={equipment}
-      />
+      {isStatusOpen && (
+        <Suspense fallback={null}>
+          <StatusModal
+            isOpen={isStatusOpen}
+            onClose={() => setIsStatusOpen(false)}
+            userLevel={levelInfo?.level || 1}
+            userExp={userExp || 0}
+            levelInfo={levelInfo}
+            hn={hn}
+            equipment={equipment}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };
