@@ -46,6 +46,7 @@ const resilientFetch = async (input, init = {}) => {
       if (init?.credentials) cleanInit.credentials = init.credentials;
       if (init?.mode) cleanInit.mode = init.mode;
       if (init?.cache) cleanInit.cache = init.cache;
+      else if (isRestGet) cleanInit.cache = 'no-store'; // 📱 スマホのブラウザHTTPキャッシュで古い記事一覧が返らないようにする
       if (init?.signal) {
         cleanInit.signal = init.signal;
       } else if (controller) {

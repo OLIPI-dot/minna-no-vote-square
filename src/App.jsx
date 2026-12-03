@@ -148,6 +148,9 @@ function App() {
       const params = new URLSearchParams(window.location.search);
       const isNonDefaultUrl = params.has('id') || params.has('s') || params.has('tab') || params.has('c') || params.has('t') || params.has('page') || window.location.pathname.startsWith('/s/');
       if (isNonDefaultUrl) return [];
+      // 🕒 古すぎるキャッシュ（15分超）は最新記事に見えなくなるため先出ししない
+      const cachedTs = Number(localStorage.getItem('min_ake_cached_surveys_ts_v1') || 0);
+      if (!cachedTs || Date.now() - cachedTs > 15 * 60 * 1000) return [];
       const cached = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
       const now = new Date();
       return Array.isArray(cached) ? cached.filter(s => s && (!s.deadline || new Date(s.deadline) > now)) : [];
@@ -2347,6 +2350,7 @@ function App() {
         if (page === 1 && (!category || category === 'すべて') && !query && !tag && currentTab === 'official' && sort === 'latest') {
           try {
             localStorage.setItem('min_ake_cached_surveys_v1', JSON.stringify(updatedList.slice(0, 20)));
+            localStorage.setItem('min_ake_cached_surveys_ts_v1', String(Date.now()));
           } catch {}
           // サイドバーの人気ランキングや新着がまだ空の場合、取得済みの公式トップ記事から即座に初期表示を埋める
           setLiveSurveys(prev => (prev && prev.length > 0 ? prev : updatedList.slice(0, 10)));
@@ -2471,18 +2475,24 @@ function App() {
 
   useEffect(() => {
     fetchSidebarData();
-    const interval = setInterval(fetchSidebarData, 10 * 60 * 1000);
+    let lastRefreshTs = Date.now();
+    const interval = setInterval(() => { lastRefreshTs = Date.now(); fetchSidebarData(); }, 10 * 60 * 1000);
     const handleRecover = () => {
       // 🛡️ iPad/iOS Safari では初回ロード完了直後にも pageshow が発火するため、マウント直後4秒間は初回フェッチを邪魔しない！
       if (Date.now() - mountTimestampRef.current < 4000) return;
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        if (popularCountRef.current === 0) {
+        const st = latestFilterStateRef.current;
+        const isStale = Date.now() - lastRefreshTs > 3 * 60 * 1000;
+        if (popularCountRef.current === 0 || isStale) {
           fetchSidebarData();
         }
         if (surveysCountRef.current === 0) {
-          const st = latestFilterStateRef.current;
           fetchSurveys(st.user, false, st.currentPage, st.filterCategory, st.debouncedSearchQuery, st.activeTab, st.sortMode, st.popularMode, st.filterTag);
+        } else if (isStale) {
+          // 📱 スマホでアプリを開いたまま放置→戻ってきたときは、画面を消さずに裏で最新記事へ静かに更新
+          fetchSurveys(st.user, true, st.currentPage, st.filterCategory, st.debouncedSearchQuery, st.activeTab, st.sortMode, st.popularMode, st.filterTag);
         }
+        if (isStale) lastRefreshTs = Date.now();
       }
     };
     window.addEventListener('online', handleRecover);
