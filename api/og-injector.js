@@ -128,30 +128,33 @@ export default async function handler(req, res) {
   const CANONICAL_BASE_URL = 'https://www.minna-no-vote-square.com';
 
   try {
-    // 1. 本来の静的 index.html をフェッチ
-    const htmlRes = await fetch(`${baseUrl}/index.html`);
-    let html = await htmlRes.text();
-
     if (!surveyId) {
+      const htmlRes = await fetch(`${baseUrl}/index.html`);
+      const html = await htmlRes.text();
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=600, stale-while-revalidate=3600');
       return res.status(200).send(html);
     }
 
-    // 2. Supabase からアンケート情報・選択肢・コメント・新着アンケートを並列取得（SEO本文＆内部リンク網生成用）
+    // 1. 静的 index.html と Supabase の初期データを並列取得（キャッシュミス時の待ち時間を短縮）
     const [
+      htmlRes,
       { data: survey, error },
       { data: options },
       { data: comments },
       { data: recentSurveys }
     ] = await Promise.all([
+      fetch(`${baseUrl}/index.html`),
       supabase.from('surveys').select('*').eq('id', surveyId).maybeSingle(),
       supabase.from('options').select('id, name, votes').eq('survey_id', surveyId).order('id', { ascending: true }),
       supabase.from('comments').select('user_name, content, created_at').eq('survey_id', surveyId).order('created_at', { ascending: true }).limit(10),
       supabase.from('surveys').select('id, title, category').eq('visibility', 'public').neq('id', surveyId).order('created_at', { ascending: false }).limit(10)
     ]);
+    let html = await htmlRes.text();
 
     if (error || !survey) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=600, stale-while-revalidate=3600');
       return res.status(404).send(html);
     }
 
@@ -366,8 +369,9 @@ export default async function handler(req, res) {
       ssrArticleHtml
     );
 
-    // 5. 書き換えた HTML を返す
+    // 5. 書き換えた HTML を返す（Vercel Edge 側で30分間キャッシュし、DB負荷と待ち時間を大幅削減）
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=1800, stale-while-revalidate=86400');
     res.status(200).send(html);
 
   } catch (err) {
