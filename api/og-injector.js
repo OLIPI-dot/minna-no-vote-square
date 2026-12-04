@@ -261,6 +261,33 @@ export default async function handler(req, res) {
     ];
     const safeJsonLd = JSON.stringify(jsonLdData).replace(/</g, '\\u003c');
 
+    // 🚀 React起動直後に0msで詳細画面＆投票項目を出せるよう、公開アンケートのみ初期データをHTMLへ同梱する
+    const ssrPayload = survey.visibility === 'public' ? {
+      survey: {
+        id: survey.id,
+        title: survey.title,
+        description: survey.description,
+        category: survey.category,
+        tags: survey.tags,
+        visibility: survey.visibility,
+        image_url: survey.image_url,
+        likes_count: survey.likes_count,
+        total_votes: survey.total_votes,
+        is_official: survey.is_official,
+        created_at: survey.created_at,
+        deadline: survey.deadline,
+        source_published_at: survey.source_published_at,
+        view_count: survey.view_count,
+        comment_count: survey.comment_count
+      },
+      options: Array.isArray(options)
+        ? options.filter(o => o && o.name !== '[[DELETED]]' && !String(o.name || '').startsWith('[['))
+        : []
+    } : null;
+    const safeSsrScript = ssrPayload
+      ? `\n  <script>window.__SSR_SURVEY_DATA__=${JSON.stringify(ssrPayload).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')};</script>`
+      : '';
+
     // 5. HTML 内のプレースホルダーを置換（Google検索が最重要視する meta description ＆ JSON-LD も完全注入！）
     const customOgTags = `
   <!-- INJECTED BY OG-INJECTOR (SEO & OGP) -->
@@ -277,7 +304,7 @@ export default async function handler(req, res) {
   <meta name="twitter:title" content="${title}" />
   <meta name="twitter:description" content="${cleanDesc}" />
   <meta name="twitter:image" content="${imageUrl}" />
-  <script type="application/ld+json">${safeJsonLd}</script>
+  <script type="application/ld+json">${safeJsonLd}</script>${safeSsrScript}
     `;
 
     // <!-- OG_TAGS_PLACEHOLDER_START --> から <!-- OG_TAGS_PLACEHOLDER_END --> までを置換

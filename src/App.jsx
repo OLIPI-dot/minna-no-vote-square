@@ -140,9 +140,23 @@ function App() {
   }
 
   const [view, setView] = useState(() => {
-    return (new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '').has('id') || window.location.pathname.startsWith('/s/')) ? 'details' : 'list';
+    if (typeof window === 'undefined') return 'list';
+    const params = new URLSearchParams(window.location.search);
+    return (params.has('id') || params.has('s') || window.location.pathname.startsWith('/s/')) ? 'details' : 'list';
   }); // 🏷️ 'list' or 'details' or 'create'
   const [user, setUser] = useState(null);
+  const getInitialSsrDetail = () => {
+    try {
+      if (typeof window === 'undefined' || !window.__SSR_SURVEY_DATA__?.survey) return null;
+      const params = new URLSearchParams(window.location.search);
+      const urlId = params.get('id') || params.get('s') || (window.location.pathname.startsWith('/s/') ? window.location.pathname.split('/')[2] : null);
+      const ssr = window.__SSR_SURVEY_DATA__;
+      if (!urlId || String(ssr.survey.id) !== String(urlId)) return null;
+      return ssr;
+    } catch {
+      return null;
+    }
+  };
   const getInitialCachedTopSurveys = () => {
     try {
       if (typeof window === 'undefined') return [];
@@ -161,11 +175,12 @@ function App() {
   };
   const [surveys, setSurveys] = useState(getInitialCachedTopSurveys);
   const [isLoading, setIsLoading] = useState(() => getInitialCachedTopSurveys().length === 0);
-  const [currentSurvey, setCurrentSurvey] = useState(null);
+  const [currentSurvey, setCurrentSurvey] = useState(() => getInitialSsrDetail()?.survey || null);
   const currentSurveyIdRef = useRef(null);
   currentSurveyIdRef.current = currentSurvey?.id ? String(currentSurvey.id) : null;
-  const [options, setOptions] = useState([]);
+  const [options, setOptions] = useState(() => getInitialSsrDetail()?.options || []);
   const [optionsLoadError, setOptionsLoadError] = useState(false);
+  const [detailLoadError, setDetailLoadError] = useState(false);
 
   const fetchOptionsWithRetry = async (surveyId) => {
     if (!surveyId) return { options: [], error: null };
@@ -1951,12 +1966,15 @@ function App() {
     }
   }, [view, currentSurvey?.id]);
 
-  // 🔗 URL の ?s=<id> パラメータからアンケートを直接読み込む
+  // 🔗 URL の ?s=<id> / /s/<id> パラメータからアンケートを直接読み込む
   const loadFromUrl = async () => {
     const myReqId = ++detailRequestIdRef.current;
+    setDetailLoadError(false);
     let urlTimeoutId = setTimeout(() => {
-      console.warn("⚠️ loadFromUrl: Safety timeout triggered (10s). Forcing isLoading=false.");
-      setIsLoading(false);
+      if (myReqId === detailRequestIdRef.current && currentViewRef.current === 'details' && !currentSurveyIdRef.current) {
+        console.warn("⚠️ loadFromUrl: Safety timeout triggered (10s). Showing retry UI.");
+        setDetailLoadError(true);
+      }
     }, 10000);
 
     try {
@@ -1989,17 +2007,46 @@ function App() {
       }
 
       currentViewRef.current = 'details';
-      let { data: sv, error: svError } = await supabase.from('surveys').select('id,title,description,category,tags,visibility,image_url,likes_count,total_votes,is_official,created_at,deadline,source_published_at,view_count,comment_count').eq('id', surveyId).maybeSingle();
+      const detailCols = 'id,title,description,category,tags,visibility,image_url,likes_count,total_votes,is_official,created_at,deadline,source_published_at,view_count,comment_count';
+      const ssrMatch = typeof window !== 'undefined' && window.__SSR_SURVEY_DATA__?.survey && String(window.__SSR_SURVEY_DATA__.survey.id) === String(surveyId)
+        ? window.__SSR_SURVEY_DATA__
+        : null;
+      let sv = ssrMatch?.survey || null;
+      let svError = null;
 
-      // 🛡️ 一時的な通信エラーの場合は400ms後に1回リトライ！
+      if (!sv) {
+        const res = await supabase.from('surveys').select(detailCols).eq('id', surveyId).maybeSingle();
+        sv = res.data;
+        svError = res.error;
+      }
+
+      // 🛡️ 一時的な通信エラーの場合は400ms後に1回リトライ（同一オリジン中継プロキシも併用）！
       if ((svError || !sv) && (myReqId === detailRequestIdRef.current && currentViewRef.current !== 'list')) {
         console.warn("⚠️ loadFromUrl: Detail fetch failed, retrying in 400ms...", svError);
         await new Promise(r => setTimeout(r, 400));
         if (myReqId === detailRequestIdRef.current && currentViewRef.current !== 'list') {
-          const retryRes = await supabase.from('surveys').select('id,title,description,category,tags,visibility,image_url,likes_count,total_votes,is_official,created_at,deadline,source_published_at,view_count,comment_count').eq('id', surveyId).maybeSingle();
-          if (retryRes.data) {
-            sv = retryRes.data;
-            svError = retryRes.error;
+          const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+          if (typeof window !== 'undefined' && anonKey) {
+            try {
+              const proxyRes = await fetch(
+                `/sb-rest/surveys?select=${detailCols}&id=eq.${encodeURIComponent(surveyId)}`,
+                { headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` }, cache: 'no-store' }
+              );
+              if (proxyRes.ok) {
+                const json = await proxyRes.json();
+                if (Array.isArray(json) && json[0]) {
+                  sv = json[0];
+                  svError = null;
+                }
+              }
+            } catch {}
+          }
+          if (!sv) {
+            const retryRes = await supabase.from('surveys').select(detailCols).eq('id', surveyId).maybeSingle();
+            if (retryRes.data) {
+              sv = retryRes.data;
+              svError = retryRes.error;
+            }
           }
         }
       }
@@ -2011,6 +2058,10 @@ function App() {
       }
 
       if (svError || !sv) {
+        if (svError && !currentSurveyIdRef.current) {
+          setDetailLoadError(true);
+          return;
+        }
         currentViewRef.current = 'list';
         window.history.replaceState({ view: 'list' }, '', window.location.pathname + window.location.search + window.location.hash);
         setView('list');
@@ -2027,10 +2078,15 @@ function App() {
       }
 
       const isSameSurvey = currentSurveyIdRef.current === String(sv.id);
+      setDetailLoadError(false);
       setCurrentSurvey(sv);
       setIsTimeUp(sv.deadline && new Date(sv.deadline) < new Date());
       if (!isSameSurvey) {
-        setOptions([]);
+        if (Array.isArray(ssrMatch?.options) && ssrMatch.options.length > 0) {
+          setOptions(ssrMatch.options);
+        } else {
+          setOptions([]);
+        }
         setOptionsLoadError(false);
         setVotedOption(null);
       }
@@ -2116,9 +2172,11 @@ function App() {
       }
     } catch (err) {
       console.error("❌ loadFromUrl CRASHED:", err);
+      if (myReqId === detailRequestIdRef.current && currentViewRef.current === 'details' && !currentSurveyIdRef.current) {
+        setDetailLoadError(true);
+      }
     } finally {
       if (urlTimeoutId) clearTimeout(urlTimeoutId);
-      setIsLoading(false);
     }
   };
 
@@ -4080,7 +4138,34 @@ function App() {
             )}
 
             {view === 'details' && !currentSurvey && (
-              <div className="survey-card" style={{ height: '800px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#fff' }}>⌛ アンケートを読み込み中...</div>
+              <div className="survey-card" style={{ minHeight: '60vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: '32px 20px', background: '#fff', textAlign: 'center' }}>
+                {detailLoadError ? (
+                  <>
+                    <div style={{ fontSize: '2.2rem' }}>🐰💦</div>
+                    <p style={{ margin: 0, fontSize: '0.96rem', fontWeight: '700', color: '#475569', lineHeight: 1.7 }}>
+                      アンケートの読み込みに少し時間がかかっています。<br />下のボタンからもう一度お試しください。
+                    </p>
+                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={() => loadFromUrl()}
+                        style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', color: '#fff', border: 'none', borderRadius: '999px', padding: '10px 22px', fontSize: '0.9rem', fontWeight: '800', cursor: 'pointer', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.25)' }}
+                      >
+                        🔄 もう一度読み込む
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('list')}
+                        style={{ background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '999px', padding: '10px 20px', fontSize: '0.9rem', fontWeight: '700', cursor: 'pointer' }}
+                      >
+                        🏠 トップページへ
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ color: '#64748b', fontSize: '0.95rem', fontWeight: '700' }}>⌛ アンケートを読み込み中...</div>
+                )}
+              </div>
             )}
 
             {view === 'details' && currentSurvey && (
