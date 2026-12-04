@@ -490,9 +490,10 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
           background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
           border: '1px solid #c4b5fd',
           color: '#6d28d9',
-          fontSize: '0.74rem',
+          fontSize: '0.72rem',
           fontWeight: '800',
           textDecoration: 'none',
+          whiteSpace: 'nowrap',
           cursor: 'pointer'
         };
 
@@ -641,6 +642,8 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
   // タブに応じた投稿フィルタ ＆ らびたん返信の親カードへの紐付け
   const isOfficialRabiPost = (p) => Boolean(p && (p.is_official || p.name === 'らび🐰' || p.name === 'らびたん🐰' || p.name === 'らびたん' || p.name === '守護霊らび'));
 
+  const allChatPosts = posts.filter(p => !p.name?.includes('実況') && !isNewsContent(p.content));
+
   const rawFilteredPosts = posts.filter(p => {
     if (p.name && p.name.includes('実況')) return false;
     const isVote = isVoteContent(p.content);
@@ -652,15 +655,16 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
   });
 
   // 🐰 らびたんの返信投稿（「[[REPLY_TO:ID]]」または「＞〇〇さん\n」で始まる公式投稿）を親投稿のカード内に紐付ける
+  // ※ どのタブを開いていてもつぶやき件数が変わらないよう、常に全つぶやき投稿から集計する
   const repliesByParentId = new Map();
   const attachedReplyIds = new Set();
 
-  rawFilteredPosts.forEach(p => {
+  allChatPosts.forEach(p => {
     if (!isOfficialRabiPost(p) || typeof p.content !== 'string') return;
     const tagMatch = p.content.match(/^\[\[REPLY_TO:(\d+)\]\]/);
     if (tagMatch) {
       const targetId = Number(tagMatch[1]);
-      if (rawFilteredPosts.some(candidate => Number(candidate.id) === targetId)) {
+      if (allChatPosts.some(candidate => Number(candidate.id) === targetId)) {
         const list = repliesByParentId.get(targetId) || [];
         list.push(p);
         repliesByParentId.set(targetId, list);
@@ -672,7 +676,7 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
     if (nameMatch) {
       const targetName = nameMatch[1].trim();
       const rabiTime = new Date(p.created_at).getTime();
-      const parent = rawFilteredPosts.find(candidate => {
+      const parent = allChatPosts.find(candidate => {
         if (isOfficialRabiPost(candidate) || candidate.id === p.id) return false;
         const cName = (candidate.name || '').replace(/\s*◆.*$/, '').trim();
         if (cName !== targetName) return false;
@@ -693,7 +697,7 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
 
   const voteCount = posts.filter(p => !p.name?.includes('実況') && isVoteContent(p.content)).length;
   const newsCount = posts.filter(p => !p.name?.includes('実況') && isGameNewsContent(p.content)).length;
-  const chatCount = posts.filter(p => !p.name?.includes('実況') && !attachedReplyIds.has(p.id) && typeof p.content === 'string' && !isNewsContent(p.content)).length;
+  const chatCount = allChatPosts.filter(p => !attachedReplyIds.has(p.id)).length;
 
   return (
     <div className="sidebar-section-card" style={{
@@ -702,7 +706,7 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
       background: 'linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)',
       overflow: 'visible',
       boxSizing: 'border-box',
-      padding: '20px 16px',
+      padding: '16px 12px',
       width: '100%'
     }}>
       {/* 🏷️ ヘッダー */}
@@ -710,30 +714,34 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: '6px',
         marginBottom: '10px',
         paddingBottom: '8px',
         borderBottom: '1.5px solid #f1f5f9'
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span style={{ fontSize: '1.2rem' }}>💬</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+          <span style={{ fontSize: '1.05rem', flexShrink: 0 }}>💬</span>
           <h3 style={{
             margin: 0,
-            fontSize: '1.05rem',
+            fontSize: '0.95rem',
             fontWeight: '900',
-            color: '#1e293b'
+            color: '#1e293b',
+            whiteSpace: 'nowrap'
           }}>広場のタイムライン</h3>
         </div>
         <div style={{
           display: 'flex',
           alignItems: 'center',
-          gap: '5px',
-          fontSize: '0.72rem',
+          gap: '4px',
+          fontSize: '0.68rem',
           color: '#059669',
           background: '#ecfdf5',
           border: '1px solid #a7f3d0',
-          padding: '2px 8px',
+          padding: '3px 8px',
           borderRadius: '12px',
-          fontWeight: 'bold'
+          fontWeight: 'bold',
+          whiteSpace: 'nowrap',
+          flexShrink: 0
         }}>
           <span style={{
             display: 'inline-block',
@@ -742,30 +750,34 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
             borderRadius: '50%',
             background: '#10b981',
             boxShadow: '0 0 6px #10b981',
-            animation: 'pulse-green 2s ease-in-out infinite'
+            animation: 'pulse-green 2s ease-in-out infinite',
+            flexShrink: 0
           }}></span>
-          リアルタイム
+          <span>リアルタイム</span>
         </div>
       </div>
 
-      {/* 📑 タブ切り替え（つぶやき / 速報 / すべて） */}
+      {/* 📑 タブ切り替え（つぶやき / 投票 / 速報 / すべて） */}
       <div style={{
         display: 'flex',
-        gap: '4px',
+        gap: '2px',
         marginBottom: '12px',
         padding: '3px',
         background: '#f1f5f9',
-        borderRadius: '10px'
+        borderRadius: '10px',
+        boxSizing: 'border-box',
+        width: '100%'
       }}>
         <button
           type="button"
           onClick={() => setTimelineTab('chat')}
           style={{
             flex: 1,
-            padding: '6px 3px',
+            minWidth: 0,
+            padding: '5px 2px',
             border: 'none',
             borderRadius: '8px',
-            fontSize: '0.73rem',
+            fontSize: '0.68rem',
             fontWeight: timelineTab === 'chat' ? '800' : '600',
             background: timelineTab === 'chat' ? '#ffffff' : 'transparent',
             color: timelineTab === 'chat' ? '#1e293b' : '#64748b',
@@ -775,14 +787,14 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '3px',
+            gap: '2px',
             whiteSpace: 'nowrap'
           }}
         >
           <span>💬 つぶやき</span>
           {chatCount > 0 && (
             <span style={{
-              fontSize: '0.62rem',
+              fontSize: '0.6rem',
               padding: '1px 4px',
               borderRadius: '8px',
               background: '#e2e8f0',
@@ -795,10 +807,11 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
           onClick={() => setTimelineTab('vote')}
           style={{
             flex: 1,
-            padding: '6px 3px',
+            minWidth: 0,
+            padding: '5px 2px',
             border: 'none',
             borderRadius: '8px',
-            fontSize: '0.73rem',
+            fontSize: '0.68rem',
             fontWeight: timelineTab === 'vote' ? '800' : '600',
             background: timelineTab === 'vote' ? '#ffffff' : 'transparent',
             color: timelineTab === 'vote' ? '#6d28d9' : '#64748b',
@@ -808,14 +821,14 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '3px',
+            gap: '2px',
             whiteSpace: 'nowrap'
           }}
         >
           <span>🗳️ 投票</span>
           {voteCount > 0 && (
             <span style={{
-              fontSize: '0.62rem',
+              fontSize: '0.6rem',
               padding: '1px 4px',
               borderRadius: '8px',
               background: timelineTab === 'vote' ? '#ede9fe' : '#e2e8f0',
@@ -828,10 +841,11 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
           onClick={() => setTimelineTab('news')}
           style={{
             flex: 1,
-            padding: '6px 3px',
+            minWidth: 0,
+            padding: '5px 2px',
             border: 'none',
             borderRadius: '8px',
-            fontSize: '0.73rem',
+            fontSize: '0.68rem',
             fontWeight: timelineTab === 'news' ? '800' : '600',
             background: timelineTab === 'news' ? '#ffffff' : 'transparent',
             color: timelineTab === 'news' ? '#b45309' : '#64748b',
@@ -841,14 +855,14 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '3px',
+            gap: '2px',
             whiteSpace: 'nowrap'
           }}
         >
           <span>🎰 速報</span>
           {newsCount > 0 && (
             <span style={{
-              fontSize: '0.62rem',
+              fontSize: '0.6rem',
               padding: '1px 4px',
               borderRadius: '8px',
               background: timelineTab === 'news' ? '#fef3c7' : '#e2e8f0',
@@ -860,17 +874,18 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
           type="button"
           onClick={() => setTimelineTab('all')}
           style={{
-            padding: '6px 7px',
+            padding: '5px 5px',
             border: 'none',
             borderRadius: '8px',
-            fontSize: '0.73rem',
+            fontSize: '0.68rem',
             fontWeight: timelineTab === 'all' ? '800' : '600',
             background: timelineTab === 'all' ? '#ffffff' : 'transparent',
             color: timelineTab === 'all' ? '#1e293b' : '#64748b',
             boxShadow: timelineTab === 'all' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
             cursor: 'pointer',
             transition: 'all 0.15s ease',
-            whiteSpace: 'nowrap'
+            whiteSpace: 'nowrap',
+            flexShrink: 0
           }}
         >
           すべて
