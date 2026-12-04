@@ -10,8 +10,6 @@
   <!-- 🚀 DNS & TLS プリコネクト（LCP改善用） -->
   <link rel="preconnect" href="https://img.youtube.com" />
   <link rel="preconnect" href="https://nicovideo.cdn.nimg.jp" />
-  <link rel="preconnect" href="https://pagead2.googlesyndication.com" />
-  <link rel="preconnect" href="https://www.googletagmanager.com" />
   <link rel="preconnect" href="https://ssmkasmtdnojdicdpdfg.supabase.co" />
   <script>
     // 🚀 CSRの壁を超える！App起動前にデータの取得を開始するらび！（iPad Safari等で直接通信がブロックされた場合は同一オリジン中継へ自動フォールバック）
@@ -61,12 +59,16 @@
       s.src = "https://www.googletagmanager.com/gtag/js?id=G-7XDW2RW3L7";
       s.async = true;
       document.head.appendChild(s);
+
+      const w = document.createElement('script');
+      w.src = "https://static.mywot.com/website_owners_badges/websiteOwnersBadge.js";
+      w.async = true;
+      document.head.appendChild(w);
     }, 4000);
   </script>
   <meta name="description" content="みんなのアンケート広場は、日常の『これってどう思う？』を匿名で共有し、新しい発見や共感を見つけるための国内最大級のアンケートコミュニティサイトを目指しています。エンタメ、生活、テクノロジーなど幅広いジャンルの最新トレンドをみんなで投票して盛り上げましょう。" />
   <meta name="keywords" content="みんアケ, みんあけ, アンケート, みんなのアンケート, 投票, 匿名, 掲示板, コミュニティ, 意見共有, トレンド, みんなのアンケート広場, らび" />
   <meta name="wot-verification" content="0c11172ac13dea8f4f70"/>
-  <script async src='https://static.mywot.com/website_owners_badges/websiteOwnersBadge.js'></script>
   <!-- OGP (URLプレビュー) の設定 -->
   <!-- OG_TAGS_PLACEHOLDER_START -->
   <link rel="canonical" href="https://www.minna-no-vote-square.com/" />

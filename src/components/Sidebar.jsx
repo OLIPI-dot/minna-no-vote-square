@@ -2,7 +2,7 @@ import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { supabase } from '../supabaseClient';
 import AdSenseBox from './AdSenseBox';
 import NinjaAdMaxBox from './NinjaAdMaxBox';
-import SquareTimeline from './SquareTimeline';
+const SquareTimeline = lazy(() => import('./SquareTimeline'));
 import RecentComments from './RecentComments';
 const RaidBossMiniGame = lazy(() => import('./RaidBossMiniGame'));
 const PatrolMiniGame = lazy(() => import('./PatrolMiniGame'));
@@ -78,10 +78,17 @@ const Sidebar = ({
   const [timelineUnread, setTimelineUnread] = useState(0); // 💬 広場タブの新着メッセージ数
   const [hasOpenedMinque, setHasOpenedMinque] = useState(false);
   const [openedMiniqueTabs, setOpenedMiniqueTabs] = useState({ patrol: true });
+  const [shouldMountTimeline, setShouldMountTimeline] = useState(false);
 
   useEffect(() => {
     if (sidebarMainTab === 'minque') setHasOpenedMinque(true);
+    if (sidebarMainTab === 'timeline') setShouldMountTimeline(true);
   }, [sidebarMainTab]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setShouldMountTimeline(true), 2500);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     setOpenedMiniqueTabs(prev => (prev[miniqueTab] ? prev : { ...prev, [miniqueTab]: true }));
@@ -689,7 +696,11 @@ const Sidebar = ({
 
         {/* タブ3: 💬 広場のタイムライン */}
         <div id="sidebar-timeline-card" style={{ display: sidebarMainTab === 'timeline' ? 'block' : 'none' }}>
-          <SquareTimeline isActive={sidebarMainTab === 'timeline'} onUnreadChange={setTimelineUnread} navigateTo={navigateTo} />
+          {shouldMountTimeline && (
+            <Suspense fallback={<div style={{ padding: '20px', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>読み込み中…🐰</div>}>
+              <SquareTimeline isActive={sidebarMainTab === 'timeline'} onUnreadChange={setTimelineUnread} navigateTo={navigateTo} />
+            </Suspense>
+          )}
         </div>
 
         {/* 5. 広告（3タブパネルのすぐ下に配置） */}

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
-import confetti from 'canvas-confetti';
+const fireConfetti = (opts) => {
+  import('canvas-confetti').then(m => m.default(opts)).catch(() => {});
+};
 // Deploy Kick: 2026-10-09 07:13 🚀🐰 (Adjust view count fake multiplier)
 import { supabase } from './supabaseClient';
 // 🚀 コンポーネントの遅延読み込みで初期バンドルを極限まで削るらび！
@@ -3131,7 +3133,7 @@ function App() {
     // 第一号特権アニメーション 🎉
     const totalVotesBefore = options.reduce((sum, opt) => sum + (opt.votes || 0), 0);
     if (totalVotesBefore === 0) {
-      confetti({
+      fireConfetti({
         particleCount: 200,
         spread: 120,
         origin: { y: 0.5 },
@@ -3155,7 +3157,7 @@ function App() {
     addExp(10);
 
     // 🎉 紙吹雪エフェクト！キモチイイ！！
-    confetti({
+    fireConfetti({
       particleCount: 150,
       spread: 70,
       origin: { y: 0.6 },

@@ -26,8 +26,10 @@ const SiteConceptSection = ({ user, totalVotes = 0, onLogin }) => (
       <h2 style={{ fontSize: '2rem', fontWeight: '900', marginBottom: '12px', textShadow: '0 2px 10px rgba(0,0,0,0.1)' }}>
         3秒で本音が言える、<br />みんなの意見がすぐ分かる！ 🚀
       </h2>
-      <p style={{ fontSize: '1.08rem', opacity: 0.96, marginBottom: '20px', lineHeight: '1.6' }}>
-        気になる話題に<strong>ログイン不要・1タップ</strong>で匿名投票！<br />
+      <p style={{ fontSize: '1.08rem', opacity: 0.96, marginBottom: '10px', lineHeight: '1.6' }}>
+        気になる話題に<strong>ログイン不要・1タップ</strong>で匿名投票！
+      </p>
+      <div style={{ minHeight: '42px', marginBottom: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         {totalVotes > 0 && (
           <span
             onClick={scrollToSurveys}
@@ -38,7 +40,6 @@ const SiteConceptSection = ({ user, totalVotes = 0, onLogin }) => (
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
-              marginTop: '12px',
               padding: '6px 18px',
               borderRadius: '999px',
               background: 'rgba(255,255,255,0.2)',
@@ -58,7 +59,7 @@ const SiteConceptSection = ({ user, totalVotes = 0, onLogin }) => (
             件の投票が集まっています！
           </span>
         )}
-      </p>
+      </div>
 
       {/* 👇 下の記事一覧へスーッとスクロールするメイン導線ボタン */}
       <div style={{ marginBottom: !user ? '22px' : '8px' }}>
