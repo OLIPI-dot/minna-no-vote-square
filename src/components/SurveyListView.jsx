@@ -66,40 +66,41 @@ const SurveyListView = ({
   const [showBotStatusHistory, setShowBotStatusHistory] = React.useState(false);
 
   // 🐰 管理者（おりぴさん）限定：直近の自動投稿状況メモを裏でそっと取得する
+  const loadBotStatus = React.useCallback(async () => {
+    if (!isAdmin || !supabase) return;
+    try {
+      const { data, error } = await supabase
+        .from('timeline_posts')
+        .select('id, content, created_at')
+        .eq('name', '[[LABI_AUTO_POST_STATUS_実況]]')
+        .order('created_at', { ascending: false })
+        .limit(5);
+      if (error || !Array.isArray(data)) return;
+      const parsed = data.map(row => {
+        let info = {};
+        try { info = JSON.parse(row.content || '{}'); } catch {}
+        return {
+          id: row.id,
+          ran_at: info.ran_at || row.created_at,
+          status: info.status || 'info',
+          posted_count: typeof info.posted_count === 'number' ? info.posted_count : 0,
+          reason: info.reason || '',
+          titles: Array.isArray(info.titles) ? info.titles : []
+        };
+      }).filter(item => item.reason);
+      setBotStatusList(parsed);
+    } catch {
+      // ignore
+    }
+  }, [isAdmin, supabase]);
+
   React.useEffect(() => {
     if (!isAdmin || !supabase) return;
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const { data, error } = await supabase
-          .from('timeline_posts')
-          .select('id, content, created_at')
-          .eq('name', '[[LABI_AUTO_POST_STATUS_実況]]')
-          .order('created_at', { ascending: false })
-          .limit(5);
-        if (cancelled || error || !Array.isArray(data)) return;
-        const parsed = data.map(row => {
-          let info = {};
-          try { info = JSON.parse(row.content || '{}'); } catch {}
-          return {
-            id: row.id,
-            ran_at: info.ran_at || row.created_at,
-            status: info.status || 'info',
-            posted_count: typeof info.posted_count === 'number' ? info.posted_count : 0,
-            reason: info.reason || '',
-            titles: Array.isArray(info.titles) ? info.titles : []
-          };
-        }).filter(item => item.reason);
-        setBotStatusList(parsed);
-      } catch {
-        // ignore
-      }
+    const timer = setTimeout(() => {
+      loadBotStatus();
     }, 900);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [isAdmin, supabase]);
+    return () => clearTimeout(timer);
+  }, [isAdmin, supabase, loadBotStatus]);
 
   const formatBotRunTime = (iso) => {
     if (!iso) return '';
@@ -896,10 +897,15 @@ const SurveyListView = ({
             onClick={async () => {
               if (isRefreshing) return;
               setIsRefreshing(true);
-              if (onRefresh) {
-                await onRefresh();
+              try {
+                await Promise.all([
+                  onRefresh ? onRefresh() : null,
+                  isAdmin ? loadBotStatus() : null,
+                  new Promise(r => setTimeout(r, 300))
+                ]);
+              } finally {
+                setIsRefreshing(false);
               }
-              setTimeout(() => setIsRefreshing(false), 600);
             }}
             title="最新に更新するらび！"
             style={{

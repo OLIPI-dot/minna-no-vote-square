@@ -4017,9 +4017,13 @@ function App() {
                   addTickets={addTickets}
                   levelInfo={levelInfo}
                   globalOnlineCount={globalOnlineCount}
-                  onRefresh={() => {
-                    fetchSurveys(user, false, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag);
-                    fetchSidebarData();
+                  onRefresh={async () => {
+                    window.__EARLY_FETCH_CACHE__ = null;
+                    window.__INITIAL_DATA_PROMISE__ = null;
+                    await Promise.all([
+                      fetchSurveys(user, true, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag),
+                      fetchSidebarData()
+                    ]);
                   }}
                 />
               </Suspense>
