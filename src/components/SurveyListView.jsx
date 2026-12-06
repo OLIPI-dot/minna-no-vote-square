@@ -51,7 +51,9 @@ const SurveyListView = ({
   equipment, setEquipment,
   userExp, addExp, levelInfo,
   globalOnlineCount,
-  onRefresh
+  onRefresh,
+  listLoadError = false,
+  onRetryLoad
 }) => {
   const [brokenImages, setBrokenImages] = React.useState(new Set());
   const [isLoggingIn, setIsLoggingIn] = React.useState(false);
@@ -1018,6 +1020,27 @@ const SurveyListView = ({
           }
 
           if (currentItems.length === 0) {
+            if (listLoadError) {
+              return (
+                <div className="empty-state-container" style={{ textAlign: 'center', padding: '52px 20px', background: 'linear-gradient(to bottom, #f8fafc, #ffffff)', borderRadius: '16px', border: '2px dashed #cbd5e1', margin: '28px 0' }}>
+                  <div style={{ fontSize: '2.8rem', marginBottom: '12px' }}>🐰💦</div>
+                  <p style={{ fontSize: '1rem', fontWeight: '800', color: '#334155', marginBottom: '8px', lineHeight: '1.7' }}>
+                    通信が少し混み合っているみたいらび…
+                  </p>
+                  <p style={{ fontSize: '0.9rem', color: '#64748b', marginBottom: '24px', lineHeight: '1.7' }}>
+                    下のボタンからもういちど読み込んでみてね！
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => (onRetryLoad ? onRetryLoad() : (onRefresh && onRefresh()))}
+                    style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', color: '#fff', padding: '12px 28px', borderRadius: '999px', fontSize: '0.95rem', fontWeight: '800', border: 'none', boxShadow: '0 4px 12px rgba(99, 102, 241, 0.25)', cursor: 'pointer' }}
+                  >
+                    🔄 もういちど読み込む
+                  </button>
+                </div>
+              );
+            }
+
             if (activeTab === 'user' && !debouncedSearchQuery && !filterCategory) {
               return (
                 <div className="empty-state-container" style={{ textAlign: 'center', padding: '60px 20px', background: 'linear-gradient(to bottom, #f8fafc, #ffffff)', borderRadius: '16px', border: '2px dashed #cbd5e1', margin: '40px 0' }}>

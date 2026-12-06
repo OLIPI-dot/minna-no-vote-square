@@ -3,12 +3,15 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
+const isProdOrigin = typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname);
+
 // 📱 スマホ・iPad Safariでスリープ復帰時や古いセッション残存時、または外部ドメインブロック時でも
 // 記事一覧・人気ランキング・タイムラインが確実に読み込める高耐久カスタムfetch
 const resilientFetch = async (input, init = {}) => {
   const urlStr = typeof input === 'string' ? input : (input?.url || String(input));
   const method = (init?.method || 'GET').toUpperCase();
   const isRest = urlStr.includes('/rest/v1/');
+  const isAuth = urlStr.includes('/auth/v1/');
   const isRestGet = isRest && (method === 'GET' || method === 'HEAD');
   // マイアンケート取得(user_id=eq.)以外の公開GETや公開RPCは、端末に残った古い・巨大なJWTで失敗しないよう常に公開キー(anon)で通信する
   const isPublicRead = (isRestGet && !urlStr.includes('user_id=eq.')) ||
@@ -23,10 +26,14 @@ const resilientFetch = async (input, init = {}) => {
   };
 
   const toSameOriginProxyUrl = (targetUrl) => {
-    if (typeof window === 'undefined') return null;
+    if (!isProdOrigin) return null;
     if (targetUrl.includes('/rest/v1/')) {
       const idx = targetUrl.indexOf('/rest/v1/');
       return '/sb-rest/' + targetUrl.substring(idx + '/rest/v1/'.length);
+    }
+    if (targetUrl.includes('/auth/v1/')) {
+      const idx = targetUrl.indexOf('/auth/v1/');
+      return '/sb-auth/' + targetUrl.substring(idx + '/auth/v1/'.length);
     }
     return null;
   };
@@ -59,36 +66,53 @@ const resilientFetch = async (input, init = {}) => {
   };
 
   const initialHeaders = isPublicRead ? buildAnonHeaders() : (init?.headers || undefined);
+  const proxyUrl = toSameOriginProxyUrl(urlStr);
+
+  // 🚀 本番環境では REST 通信を同一オリジン中継(/sb-rest/)優先にし、外部ドメイン遅延・ITPを回避する
+  if (isRest && proxyUrl) {
+    try {
+      const res = await doFetchWithTimeout(proxyUrl, initialHeaders, isRestGet ? 5000 : 10000);
+      if (isRestGet && !res.ok) {
+        try {
+          const fallbackRes = await doFetchWithTimeout(urlStr, buildAnonHeaders(), 6500);
+          if (fallbackRes.ok) return fallbackRes;
+        } catch {}
+      }
+      return res;
+    } catch {
+      const retryHeaders = isRestGet || isPublicRead ? buildAnonHeaders() : (init?.headers || undefined);
+      try {
+        return await doFetchWithTimeout(urlStr, retryHeaders, 6500);
+      } catch (directErr) {
+        if (isRestGet) {
+          await new Promise(r => setTimeout(r, 250));
+          return await doFetchWithTimeout(proxyUrl, retryHeaders, 6500);
+        }
+        throw directErr;
+      }
+    }
+  }
+
+  // 🛡️ Auth 通信は通常どおり直接接続を優先し、ブロック・タイムアウト時のみ /sb-auth/ へフォールバック
+  if (isAuth && proxyUrl) {
+    try {
+      return await doFetchWithTimeout(urlStr, initialHeaders, 12000);
+    } catch {
+      return await doFetchWithTimeout(proxyUrl, initialHeaders, 8000);
+    }
+  }
 
   try {
     const res = await doFetchWithTimeout(urlStr, initialHeaders, isRestGet ? 7500 : 12000);
-    // 🛡️ トークンエラー(400/401/403/431)や異常応答時は公開キー＆同一オリジン中継で即リカバリー！
+    // 🛡️ トークンエラー(400/401/403/431)や異常応答時は公開キーで即リカバリー！
     if (isRestGet && !res.ok) {
-      const anonHeaders = buildAnonHeaders();
-      const proxyUrl = toSameOriginProxyUrl(urlStr);
-      if (proxyUrl) {
-        try {
-          const proxyRes = await doFetchWithTimeout(proxyUrl, anonHeaders, 8000);
-          if (proxyRes.ok) return proxyRes;
-        } catch {}
-      }
-      return await doFetchWithTimeout(urlStr, anonHeaders, 8000);
+      return await doFetchWithTimeout(urlStr, buildAnonHeaders(), 8000);
     }
     return res;
   } catch (err) {
-    // 📱 iPad Safari のコンテンツブロッカー・ITP・回線切替等で直接通信が失敗した場合、同一オリジン(/sb-rest/)経由で自動リトライ！
-    if (isRest) {
-      const retryHeaders = isRestGet || isPublicRead ? buildAnonHeaders() : (init?.headers || undefined);
-      const proxyUrl = toSameOriginProxyUrl(urlStr);
-      if (proxyUrl) {
-        try {
-          return await doFetchWithTimeout(proxyUrl, retryHeaders, 8500);
-        } catch {}
-      }
-      if (isRestGet) {
-        await new Promise(r => setTimeout(r, 250));
-        return await doFetchWithTimeout(urlStr, retryHeaders, 8500);
-      }
+    if (isRestGet) {
+      await new Promise(r => setTimeout(r, 250));
+      return await doFetchWithTimeout(urlStr, buildAnonHeaders(), 8500);
     }
     throw err;
   }

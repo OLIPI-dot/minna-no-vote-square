@@ -181,6 +181,7 @@ function App() {
   const [options, setOptions] = useState(() => getInitialSsrDetail()?.options || []);
   const [optionsLoadError, setOptionsLoadError] = useState(false);
   const [detailLoadError, setDetailLoadError] = useState(false);
+  const [listLoadError, setListLoadError] = useState(false);
 
   const fetchOptionsWithRetry = async (surveyId) => {
     if (!surveyId) return { options: [], error: null };
@@ -2191,14 +2192,17 @@ function App() {
     const isFirstLoad = !silent && page === 1 && (!category || category === 'すべて') && !query && !tag && currentTab === 'official' && sort === 'latest';
 
     let safetyTimeoutId = null;
+    if (!silent) setListLoadError(false);
     // ⚡ 初回トップ表示でローカルキャッシュが既に画面にある場合は、スケルトンで画面を消さずに裏でなめらかに最新化する！
     const hasInitialCache = isFirstLoad && surveys.length > 0;
     if (!silent && !hasInitialCache) {
       setIsLoading(true);
       safetyTimeoutId = setTimeout(() => {
-        console.warn("⚠️ fetchSurveys: Safety timeout triggered (10s). Forcing isLoading=false.");
+        if (myFetchId !== surveyFetchRequestIdRef.current) return;
+        console.warn("⚠️ fetchSurveys: Safety timeout triggered (13s). Forcing isLoading=false.");
         setIsLoading(false);
-      }, 10000);
+        if (surveysCountRef.current === 0) setListLoadError(true);
+      }, 13000);
     }
 
     try {
@@ -2216,7 +2220,10 @@ function App() {
           if (window.__EARLY_FETCH_CACHE__ && Date.now() - window.__EARLY_FETCH_CACHE__.ts < 15000) {
             earlyResult = window.__EARLY_FETCH_CACHE__.data;
           } else if (window.__INITIAL_DATA_PROMISE__) {
-            earlyResult = await window.__INITIAL_DATA_PROMISE__;
+            earlyResult = await Promise.race([
+              window.__INITIAL_DATA_PROMISE__,
+              new Promise(resolve => setTimeout(() => resolve(null), 4500))
+            ]);
             if (Array.isArray(earlyResult) && earlyResult.length > 0) {
               window.__EARLY_FETCH_CACHE__ = { data: earlyResult, ts: Date.now() };
             }
@@ -2480,6 +2487,7 @@ function App() {
       }
 
       if (allSurveys.length > 0) {
+        setListLoadError(false);
         const updatedList = allSurveys.map(s => {
           let isOfficialPattern = s.is_official === true;
           const isLegacy = new Date(s.created_at) < new Date('2026-03-19T00:00:00Z');
@@ -2551,25 +2559,36 @@ function App() {
           });
         }
       } else {
+        const filterByQuery = (list) => {
+          if (!query || !query.trim()) return list;
+          const qLower = query.trim().toLowerCase();
+          return list.filter(s =>
+            (s.title || '').toLowerCase().includes(qLower) ||
+            (s.description || '').toLowerCase().includes(qLower) ||
+            (Array.isArray(s.tags) && s.tags.some(t => String(t || '').toLowerCase().includes(qLower)))
+          );
+        };
+        const getCachedBackup = (applyFilter) => {
+          try {
+            const cached = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
+            if (!Array.isArray(cached) || cached.length === 0) return [];
+            return applyFilter ? filterByQuery(cached) : cached;
+          } catch {
+            return [];
+          }
+        };
+
         if (sError) {
           console.warn("⚠️ fetchSurveys: Query failed with error. Using cached/previous survey list and scheduling retry.", sError);
-          const filterByQuery = (list) => {
-            if (!query || !query.trim()) return list;
-            const qLower = query.trim().toLowerCase();
-            return list.filter(s =>
-              (s.title || '').toLowerCase().includes(qLower) ||
-              (s.description || '').toLowerCase().includes(qLower) ||
-              (Array.isArray(s.tags) && s.tags.some(t => String(t || '').toLowerCase().includes(qLower)))
-            );
-          };
+          const cachedBackup = getCachedBackup(true);
           setSurveys(prev => {
             if (prev && prev.length > 0) return filterByQuery(prev);
-            try {
-              const cached = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
-              if (Array.isArray(cached) && cached.length > 0) return filterByQuery(cached);
-            } catch {}
+            if (cachedBackup.length > 0) return cachedBackup;
             return [];
           });
+          if (surveysCountRef.current === 0 && cachedBackup.length === 0) {
+            setListLoadError(true);
+          }
           // 4G/5G回線で通信エラーになった場合は3.5秒後に自動でサイレント再取得
           setTimeout(() => {
             if (myFetchId === surveyFetchRequestIdRef.current) {
@@ -2582,14 +2601,19 @@ function App() {
       }
     } catch (err) {
       console.error("❌ fetchSurveys CRASHED:", err);
+      let cachedBackup = [];
+      try {
+        const parsed = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
+        if (Array.isArray(parsed)) cachedBackup = parsed;
+      } catch {}
       setSurveys(prev => {
         if (prev && prev.length > 0) return prev;
-        try {
-          const cached = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
-          if (Array.isArray(cached) && cached.length > 0) return cached;
-        } catch {}
+        if (cachedBackup.length > 0) return cachedBackup;
         return [];
       });
+      if (surveysCountRef.current === 0 && cachedBackup.length === 0) {
+        setListLoadError(true);
+      }
     } finally {
       if (safetyTimeoutId) clearTimeout(safetyTimeoutId);
       // 🛡️ 途中で新しいリクエストに追い越された古いリクエストが、勝手に isLoading=false にして「該当なし」を一瞬出してしまうのを防止！
@@ -4017,6 +4041,16 @@ function App() {
                   addTickets={addTickets}
                   levelInfo={levelInfo}
                   globalOnlineCount={globalOnlineCount}
+                  listLoadError={listLoadError}
+                  onRetryLoad={async () => {
+                    window.__EARLY_FETCH_CACHE__ = null;
+                    window.__INITIAL_DATA_PROMISE__ = null;
+                    setListLoadError(false);
+                    await Promise.all([
+                      fetchSurveys(user, false, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag),
+                      fetchSidebarData()
+                    ]);
+                  }}
                   onRefresh={async () => {
                     window.__EARLY_FETCH_CACHE__ = null;
                     window.__INITIAL_DATA_PROMISE__ = null;
