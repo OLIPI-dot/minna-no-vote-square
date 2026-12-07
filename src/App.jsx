@@ -2199,16 +2199,63 @@ function App() {
       setIsLoading(true);
       safetyTimeoutId = setTimeout(() => {
         if (myFetchId !== surveyFetchRequestIdRef.current) return;
-        console.warn("⚠️ fetchSurveys: Safety timeout triggered (13s). Forcing isLoading=false.");
+        console.warn("⚠️ fetchSurveys: Safety timeout triggered (20s). Forcing isLoading=false.");
         setIsLoading(false);
         if (surveysCountRef.current === 0) setListLoadError(true);
-      }, 13000);
+      }, 20000);
     }
 
     try {
       let sData = null;
       let sError = null;
       let count = 0;
+      let hasExactEdgeCounts = false;
+
+      const applyEdgePayload = (payload) => {
+        const list = Array.isArray(payload) ? payload : payload?.surveys;
+        if (!Array.isArray(list) || list.length === 0) return false;
+        const now = new Date();
+        // 期限切れを弾いても十分な件数がある場合のみ信頼するらび！
+        const activeEarly = list.filter(s => !s.deadline || new Date(s.deadline) > now);
+        if (activeEarly.length < 10) return false;
+
+        sData = activeEarly;
+        const edgeObj = Array.isArray(payload) ? null : payload;
+        const hasOfficialCount = typeof edgeObj?.officialCount === 'number';
+        const hasUserCount = typeof edgeObj?.userCount === 'number';
+        count = hasOfficialCount ? edgeObj.officialCount : activeEarly.length;
+
+        if (hasOfficialCount) {
+          setTotalOfficialCount(edgeObj.officialCount);
+          try { localStorage.setItem('min_ake_cached_official_count_v1', String(edgeObj.officialCount)); } catch {}
+        } else {
+          setTotalOfficialCount(prev => prev > activeEarly.length ? prev : activeEarly.length);
+        }
+
+        if (hasUserCount) {
+          setTotalUserCount(edgeObj.userCount);
+          if (hasOfficialCount) hasExactEdgeCounts = true;
+        }
+
+        if (Array.isArray(edgeObj?.liveSurveys) && edgeObj.liveSurveys.length > 0) {
+          setLiveSurveys(edgeObj.liveSurveys);
+          try { localStorage.setItem('min_ake_cached_live_v1', JSON.stringify(edgeObj.liveSurveys)); } catch {}
+          if (Array.isArray(edgeObj.popularSurveys) && edgeObj.popularSurveys.length > 0) {
+            setPopularSurveys(edgeObj.popularSurveys);
+            try { localStorage.setItem('min_ake_cached_popular_v1', JSON.stringify(edgeObj.popularSurveys)); } catch {}
+          }
+          if (Array.isArray(edgeObj.endingSoonSurveys)) {
+            setEndingSoonSurveys(edgeObj.endingSoonSurveys);
+          }
+          hydratedSidebarFromEdgeRef.current = true;
+        }
+
+        if (typeof edgeObj?.totalVotes === 'number' && edgeObj.totalVotes > 0) {
+          setTotalVotes(edgeObj.totalVotes);
+          try { localStorage.setItem('min_ake_cached_total_votes_v1', String(edgeObj.totalVotes)); } catch {}
+        }
+        return true;
+      };
 
       // 🚀 Early Fetch (index.htmlで開始したリクエスト) を活用するらび！
       // 初回マウント直後に user が null → ログインユーザーへ変化して fetchSurveys が2回走っても、
@@ -2222,26 +2269,38 @@ function App() {
           } else if (window.__INITIAL_DATA_PROMISE__) {
             earlyResult = await Promise.race([
               window.__INITIAL_DATA_PROMISE__,
-              new Promise(resolve => setTimeout(() => resolve(null), 4500))
+              new Promise(resolve => setTimeout(() => resolve(null), 8500))
             ]);
-            if (Array.isArray(earlyResult) && earlyResult.length > 0) {
+            const extractedList = Array.isArray(earlyResult) ? earlyResult : earlyResult?.surveys;
+            if (Array.isArray(extractedList) && extractedList.length > 0) {
               window.__EARLY_FETCH_CACHE__ = { data: earlyResult, ts: Date.now() };
             }
           }
-          if (Array.isArray(earlyResult) && earlyResult.length > 0) {
-            const now = new Date();
-            // 期限切れを弾いても十分な件数がある場合のみ信頼するらび！
-            const activeEarly = earlyResult.filter(s => !s.deadline || new Date(s.deadline) > now);
-            if (activeEarly.length >= 10) {
-              sData = activeEarly;
-              count = activeEarly.length;
-              setTotalOfficialCount(prev => prev > activeEarly.length ? prev : activeEarly.length);
-            }
-          }
+          applyEdgePayload(earlyResult);
         } catch (e) {
           console.warn("Early fetch failed, fallback to standard query:", e);
         }
         window.__INITIAL_DATA_PROMISE__ = null;
+      }
+
+      // 🌐 再読み込みボタン押下時やEarly Fetch時間切れ時は、まず本番Edgeスナップショット(/api/top-surveys)から軽量取得
+      const isProdOrigin = typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname);
+      if (isFirstLoad && !sData && isProdOrigin) {
+        const edgeCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const edgeTimer = edgeCtrl ? setTimeout(() => edgeCtrl.abort(), 8000) : null;
+        try {
+          const edgeRes = await fetch('/api/top-surveys', edgeCtrl ? { signal: edgeCtrl.signal } : undefined);
+          if (edgeRes.ok) {
+            const edgeJson = await edgeRes.json();
+            if (applyEdgePayload(edgeJson)) {
+              window.__EARLY_FETCH_CACHE__ = { data: edgeJson, ts: Date.now() };
+            }
+          }
+        } catch (e) {
+          console.warn("Edge snapshot fallback failed, using direct query:", e);
+        } finally {
+          if (edgeTimer) clearTimeout(edgeTimer);
+        }
       }
       const targetUser = currentUser || user;
       const email = targetUser?.email || targetUser?.user_metadata?.email || '';
@@ -2401,8 +2460,8 @@ function App() {
           if (currentTab === 'official') setTotalOfficialCount(count);
           else if (currentTab === 'user') setTotalUserCount(count);
         }
-        // 📊 タブのカウント表示を同期するらび！（ウォッチ中・マイページ表示中は全体カウントを上書きしない）
-        if (!query.trim() && sort !== 'watching' && sort !== 'mine') {
+        // 📊 タブのカウント表示を同期するらび！（ウォッチ中・マイページ表示中やEdgeスナップショット取得済み時はスキップ）
+        if (!query.trim() && sort !== 'watching' && sort !== 'mine' && !hasExactEdgeCounts) {
           const runTabCounts = async () => {
             if (myFetchId !== surveyFetchRequestIdRef.current) return;
             // 💡 現在のソートやカテゴリの条件を、カウント用クエリにも反映させるらび！
@@ -2684,11 +2743,14 @@ function App() {
   const mountTimestampRef = useRef(Date.now());
   const surveysCountRef = useRef(0);
   const popularCountRef = useRef(0);
+  const hydratedSidebarFromEdgeRef = useRef(false);
   surveysCountRef.current = surveys.length;
   popularCountRef.current = popularSurveys.length;
 
   useEffect(() => {
-    const initSidebarTimer = setTimeout(() => { fetchSidebarData(); }, 800);
+    const initSidebarTimer = setTimeout(() => {
+      if (!hydratedSidebarFromEdgeRef.current) fetchSidebarData();
+    }, 800);
     const prefetchDetailTimer = setTimeout(() => { import('./components/SurveyDetailView').catch(() => {}); }, 2000);
     let lastRefreshTs = Date.now();
     const interval = setInterval(() => { lastRefreshTs = Date.now(); fetchSidebarData(); }, 10 * 60 * 1000);

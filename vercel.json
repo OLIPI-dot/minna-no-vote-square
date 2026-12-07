@@ -46,6 +46,10 @@
       "destination": "/api/og-injector"
     },
     {
+      "source": "/api/top-surveys",
+      "destination": "/api/top-surveys"
+    },
+    {
       "source": "/sb-rest/:path*",
       "destination": "https://ssmkasmtdnojdicdpdfg.supabase.co/rest/v1/:path*"
     },

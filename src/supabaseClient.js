@@ -71,10 +71,10 @@ const resilientFetch = async (input, init = {}) => {
   // 🚀 本番環境では REST 通信を同一オリジン中継(/sb-rest/)優先にし、外部ドメイン遅延・ITPを回避する
   if (isRest && proxyUrl) {
     try {
-      const res = await doFetchWithTimeout(proxyUrl, initialHeaders, isRestGet ? 5000 : 10000);
+      const res = await doFetchWithTimeout(proxyUrl, initialHeaders, isRestGet ? 8000 : 12000);
       if (isRestGet && !res.ok) {
         try {
-          const fallbackRes = await doFetchWithTimeout(urlStr, buildAnonHeaders(), 6500);
+          const fallbackRes = await doFetchWithTimeout(urlStr, buildAnonHeaders(), 8500);
           if (fallbackRes.ok) return fallbackRes;
         } catch {}
       }
@@ -82,11 +82,11 @@ const resilientFetch = async (input, init = {}) => {
     } catch {
       const retryHeaders = isRestGet || isPublicRead ? buildAnonHeaders() : (init?.headers || undefined);
       try {
-        return await doFetchWithTimeout(urlStr, retryHeaders, 6500);
+        return await doFetchWithTimeout(urlStr, retryHeaders, 8500);
       } catch (directErr) {
         if (isRestGet) {
           await new Promise(r => setTimeout(r, 250));
-          return await doFetchWithTimeout(proxyUrl, retryHeaders, 6500);
+          return await doFetchWithTimeout(proxyUrl, retryHeaders, 8500);
         }
         throw directErr;
       }

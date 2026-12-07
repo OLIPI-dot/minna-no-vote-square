@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://nicovideo.cdn.nimg.jp" />
   <link rel="preconnect" href="https://ssmkasmtdnojdicdpdfg.supabase.co" />
   <script>
-    // 🚀 CSRの壁を超える！App起動前にデータの取得を開始するらび！（本番では同一オリジン /sb-rest を優先し、タイムアウト付きで直接通信へフォールバック）
+    // 🚀 CSRの壁を超える！App起動前にデータの取得を開始するらび！（本番はヘッダー不要のVercel Edgeスナップショット /api/top-surveys を最優先し、/sb-rest/・直接通信へ順次フォールバック）
     (function() {
       var queryPath = 'surveys?select=id,title,description,category,tags,visibility,image_url,likes_count,total_votes,is_official,created_at,deadline,source_published_at,view_count,comment_count&visibility=eq.public&is_official=eq.true&order=created_at.desc&limit=20';
       var headers = {
@@ -21,12 +21,12 @@
       };
       var isProdOrigin = location.hostname !== 'localhost' && location.hostname !== '127.0.0.1';
       var directUrl = 'https://ssmkasmtdnojdicdpdfg.supabase.co/rest/v1/' + queryPath;
-      var primaryUrl = isProdOrigin ? ('/sb-rest/' + queryPath) : directUrl;
 
-      function fetchWithTimeout(url, ms) {
+      function fetchWithTimeout(url, reqHeaders, ms, cacheMode) {
         var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         var timer = ctrl ? setTimeout(function() { ctrl.abort(); }, ms) : null;
-        var opts = { headers: headers, cache: 'no-store' };
+        var opts = { cache: cacheMode || 'no-store' };
+        if (reqHeaders && Object.keys(reqHeaders).length > 0) opts.headers = reqHeaders;
         if (ctrl) opts.signal = ctrl.signal;
         return fetch(url, opts).then(function(r) {
           if (timer) clearTimeout(timer);
@@ -37,20 +37,38 @@
         });
       }
 
-      window.__INITIAL_DATA_PROMISE__ = fetchWithTimeout(primaryUrl, isProdOrigin ? 4000 : 5000)
-        .then(function(r) {
-          if (r.ok) return r.json();
-          if (!isProdOrigin) return null;
-          return fetchWithTimeout(directUrl, 5000).then(function(r2) { return r2.ok ? r2.json() : null; });
-        })
-        .catch(function() {
-          if (!isProdOrigin) return null;
-          return fetchWithTimeout(directUrl, 5000).then(function(r2) { return r2.ok ? r2.json() : null; }).catch(function() { return null; });
-        })
-        .then(function(data) {
+      function fetchDirectWrapped() {
+        return fetchWithTimeout(directUrl, headers, 8000, 'no-store')
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(arr) { return (Array.isArray(arr) && arr.length > 0) ? { surveys: arr } : null; })
+          .catch(function() { return null; });
+      }
+
+      function fetchProxyThenDirect() {
+        return fetchWithTimeout('/sb-rest/' + queryPath, headers, 8000, 'no-store')
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(arr) {
+            if (Array.isArray(arr) && arr.length > 0) return { surveys: arr };
+            return fetchDirectWrapped();
+          })
+          .catch(function() { return fetchDirectWrapped(); });
+      }
+
+      window.__INITIAL_DATA_PROMISE__ = (isProdOrigin
+        ? fetchWithTimeout('/api/top-surveys', {}, 8000, 'default')
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(d) {
+              if (d && Array.isArray(d.surveys) && d.surveys.length > 0) return d;
+              return fetchProxyThenDirect();
+            })
+            .catch(function() { return fetchProxyThenDirect(); })
+        : fetchDirectWrapped()
+      )
+        .then(function(payload) {
           // 🖼️ LCP画像の「真・最速」プリロード！1枚目のYouTubeサムネイルを特定して先行読み込みするらび！
-          if (data && data[0] && data[0].image_url) {
-            var ytId = data[0].image_url.match(/(?:yt:)([a-zA-Z0-9_-]{11})/) || data[0].image_url.match(/(?:v=)([a-zA-Z0-9_-]{11})/);
+          var first = payload && payload.surveys && payload.surveys[0];
+          if (first && first.image_url) {
+            var ytId = first.image_url.match(/(?:yt:)([a-zA-Z0-9_-]{11})/) || first.image_url.match(/(?:v=)([a-zA-Z0-9_-]{11})/);
             if (ytId && ytId[1]) {
               var link = document.createElement('link');
               link.rel = 'preload';
@@ -59,7 +77,7 @@
               document.head.appendChild(link);
             }
           }
-          return data;
+          return payload;
         })
         .catch(function() { return null; });
     })();
