@@ -53,6 +53,7 @@ const SurveyListView = ({
   globalOnlineCount,
   onRefresh,
   listLoadError = false,
+  listLoadErrorDetail = '',
   onRetryLoad
 }) => {
   const [brokenImages, setBrokenImages] = React.useState(new Set());
@@ -80,7 +81,7 @@ const SurveyListView = ({
       if (error || !Array.isArray(data)) return;
       const parsed = data.map(row => {
         let info = {};
-        try { info = JSON.parse(row.content || '{}'); } catch {}
+        try { info = JSON.parse(row.content || '{}'); } catch { }
         return {
           id: row.id,
           ran_at: info.ran_at || row.created_at,
@@ -1037,6 +1038,11 @@ const SurveyListView = ({
                   >
                     🔄 もういちど読み込む
                   </button>
+                  {listLoadErrorDetail && (
+                    <p style={{ marginTop: '16px', marginBottom: 0, fontSize: '0.72rem', color: '#94a3b8', lineHeight: '1.5', wordBreak: 'break-all', userSelect: 'text' }}>
+                      確認用メモ：{listLoadErrorDetail}
+                    </p>
+                  )}
                 </div>
               );
             }

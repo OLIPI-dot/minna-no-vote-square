@@ -22,6 +22,11 @@
       var isProdOrigin = location.hostname !== 'localhost' && location.hostname !== '127.0.0.1';
       var directUrl = 'https://ssmkasmtdnojdicdpdfg.supabase.co/rest/v1/' + queryPath;
 
+      window.__EARLY_FETCH_DIAG__ = [];
+      function logDiag(msg) {
+        try { window.__EARLY_FETCH_DIAG__.push(msg); } catch (e) {}
+      }
+
       function fetchWithTimeout(url, reqHeaders, ms, cacheMode) {
         var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         var timer = ctrl ? setTimeout(function() { ctrl.abort(); }, ms) : null;
@@ -39,29 +44,70 @@
 
       function fetchDirectWrapped() {
         return fetchWithTimeout(directUrl, headers, 8000, 'no-store')
-          .then(function(r) { return r.ok ? r.json() : null; })
-          .then(function(arr) { return (Array.isArray(arr) && arr.length > 0) ? { surveys: arr } : null; })
-          .catch(function() { return null; });
+          .then(function(r) {
+            if (!r.ok) {
+              logDiag('dir:' + r.status);
+              return null;
+            }
+            return r.json().then(function(arr) {
+              var n = Array.isArray(arr) ? arr.length : 'noarr';
+              logDiag('dir:' + r.status + '(' + n + ')');
+              return (Array.isArray(arr) && arr.length > 0) ? { surveys: arr } : null;
+            }, function(pe) {
+              logDiag('dir:JSON(' + (pe && pe.message ? pe.message : 'err') + ')');
+              return null;
+            });
+          })
+          .catch(function(err) {
+            logDiag('dir:ERR(' + (err && (err.name || err.message) ? (err.name || err.message) : 'fail') + ')');
+            return null;
+          });
       }
 
       function fetchProxyThenDirect() {
         return fetchWithTimeout('/sb-rest/' + queryPath, headers, 8000, 'no-store')
-          .then(function(r) { return r.ok ? r.json() : null; })
-          .then(function(arr) {
-            if (Array.isArray(arr) && arr.length > 0) return { surveys: arr };
-            return fetchDirectWrapped();
+          .then(function(r) {
+            if (!r.ok) {
+              logDiag('px:' + r.status);
+              return fetchDirectWrapped();
+            }
+            return r.json().then(function(arr) {
+              var n = Array.isArray(arr) ? arr.length : 'noarr';
+              logDiag('px:' + r.status + '(' + n + ')');
+              if (Array.isArray(arr) && arr.length > 0) return { surveys: arr };
+              return fetchDirectWrapped();
+            }, function(pe) {
+              logDiag('px:JSON(' + (pe && pe.message ? pe.message : 'err') + ')');
+              return fetchDirectWrapped();
+            });
           })
-          .catch(function() { return fetchDirectWrapped(); });
+          .catch(function(err) {
+            logDiag('px:ERR(' + (err && (err.name || err.message) ? (err.name || err.message) : 'fail') + ')');
+            return fetchDirectWrapped();
+          });
       }
 
       window.__INITIAL_DATA_PROMISE__ = (isProdOrigin
-        ? fetchWithTimeout('/api/top-surveys', {}, 8000, 'default')
-            .then(function(r) { return r.ok ? r.json() : null; })
-            .then(function(d) {
-              if (d && Array.isArray(d.surveys) && d.surveys.length > 0) return d;
+        ? fetchWithTimeout('/api/top-surveys', {}, 6000, 'default')
+            .then(function(r) {
+              if (!r.ok) {
+                logDiag('top:' + r.status);
+                return fetchProxyThenDirect();
+              }
+              return r.json().then(function(d) {
+                var n = (d && Array.isArray(d.surveys)) ? d.surveys.length : 'nojson';
+                logDiag('top:' + r.status + '(' + n + ')');
+                if (d && Array.isArray(d.surveys) && d.surveys.length > 0) return d;
+                return fetchProxyThenDirect();
+              }, function(pe) {
+                logDiag('top:JSON(' + (pe && pe.message ? pe.message : 'err') + ')');
+                return fetchProxyThenDirect();
+              });
+            })
+            .catch(function(err) {
+              logDiag('top:ERR(' + (err && (err.name || err.message) ? (err.name || err.message) : 'fail') + ')');
               return fetchProxyThenDirect();
             })
-            .catch(function() { return fetchProxyThenDirect(); })
         : fetchDirectWrapped()
       )
         .then(function(payload) {

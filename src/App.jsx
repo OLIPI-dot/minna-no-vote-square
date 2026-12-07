@@ -182,6 +182,7 @@ function App() {
   const [optionsLoadError, setOptionsLoadError] = useState(false);
   const [detailLoadError, setDetailLoadError] = useState(false);
   const [listLoadError, setListLoadError] = useState(false);
+  const [listLoadErrorDetail, setListLoadErrorDetail] = useState('');
 
   const fetchOptionsWithRetry = async (surveyId) => {
     if (!surveyId) return { options: [], error: null };
@@ -2192,7 +2193,25 @@ function App() {
     const isFirstLoad = !silent && page === 1 && (!category || category === 'すべて') && !query && !tag && currentTab === 'official' && sort === 'latest';
 
     let safetyTimeoutId = null;
-    if (!silent) setListLoadError(false);
+    if (!silent) {
+      setListLoadError(false);
+      setListLoadErrorDetail('');
+    }
+    const diag = [
+      'v=1207c',
+      'url=' + (typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : ''),
+      'mode=' + sort + '/' + currentTab + '/p' + page,
+      'dt=' + new Date().toISOString().slice(0, 10),
+      'on=' + (typeof navigator !== 'undefined' && navigator.onLine === false ? '0' : '1')
+    ];
+    const formatDiag = (extra) => {
+      const parts = [...diag];
+      if (typeof window !== 'undefined' && Array.isArray(window.__EARLY_FETCH_DIAG__) && window.__EARLY_FETCH_DIAG__.length > 0) {
+        parts.push('efLog=' + window.__EARLY_FETCH_DIAG__.join(','));
+      }
+      if (extra) parts.push(extra);
+      return parts.join(' | ').slice(0, 260);
+    };
     // ⚡ 初回トップ表示でローカルキャッシュが既に画面にある場合は、スケルトンで画面を消さずに裏でなめらかに最新化する！
     const hasInitialCache = isFirstLoad && surveys.length > 0;
     if (!silent && !hasInitialCache) {
@@ -2201,7 +2220,10 @@ function App() {
         if (myFetchId !== surveyFetchRequestIdRef.current) return;
         console.warn("⚠️ fetchSurveys: Safety timeout triggered (20s). Forcing isLoading=false.");
         setIsLoading(false);
-        if (surveysCountRef.current === 0) setListLoadError(true);
+        if (surveysCountRef.current === 0) {
+          setListLoadError(true);
+          setListLoadErrorDetail(formatDiag('to=20s'));
+        }
       }, 20000);
     }
 
@@ -2266,18 +2288,25 @@ function App() {
           let earlyResult = null;
           if (window.__EARLY_FETCH_CACHE__ && Date.now() - window.__EARLY_FETCH_CACHE__.ts < 15000) {
             earlyResult = window.__EARLY_FETCH_CACHE__.data;
+            diag.push(applyEdgePayload(earlyResult) ? 'ef=ok' : 'ef=empty');
           } else if (window.__INITIAL_DATA_PROMISE__) {
             earlyResult = await Promise.race([
               window.__INITIAL_DATA_PROMISE__,
-              new Promise(resolve => setTimeout(() => resolve(null), 8500))
+              new Promise(resolve => setTimeout(() => resolve('__EF_TIMEOUT__'), 8500))
             ]);
-            const extractedList = Array.isArray(earlyResult) ? earlyResult : earlyResult?.surveys;
-            if (Array.isArray(extractedList) && extractedList.length > 0) {
-              window.__EARLY_FETCH_CACHE__ = { data: earlyResult, ts: Date.now() };
+            if (earlyResult === '__EF_TIMEOUT__') {
+              diag.push('ef=timeout');
+              earlyResult = null;
+            } else {
+              const extractedList = Array.isArray(earlyResult) ? earlyResult : earlyResult?.surveys;
+              if (Array.isArray(extractedList) && extractedList.length > 0) {
+                window.__EARLY_FETCH_CACHE__ = { data: earlyResult, ts: Date.now() };
+              }
+              diag.push(applyEdgePayload(earlyResult) ? 'ef=ok' : 'ef=empty');
             }
           }
-          applyEdgePayload(earlyResult);
         } catch (e) {
+          diag.push('ef=err(' + (e?.name || e?.message || 'fail') + ')');
           console.warn("Early fetch failed, fallback to standard query:", e);
         }
         window.__INITIAL_DATA_PROMISE__ = null;
@@ -2294,9 +2323,15 @@ function App() {
             const edgeJson = await edgeRes.json();
             if (applyEdgePayload(edgeJson)) {
               window.__EARLY_FETCH_CACHE__ = { data: edgeJson, ts: Date.now() };
+              diag.push('edge=ok');
+            } else {
+              diag.push('edge=empty');
             }
+          } else {
+            diag.push('edge=http:' + edgeRes.status);
           }
         } catch (e) {
+          diag.push('edge=err(' + (e?.name || e?.message || 'fail') + ')');
           console.warn("Edge snapshot fallback failed, using direct query:", e);
         } finally {
           if (edgeTimer) clearTimeout(edgeTimer);
@@ -2449,7 +2484,10 @@ function App() {
       if (safetyTimeoutId) clearTimeout(safetyTimeoutId);
       if (myFetchId !== surveyFetchRequestIdRef.current) return;
 
-      if (sError) console.error("❌ fetchSurveys: PUBLIC FETCH ERROR:", sError);
+      if (sError) {
+        console.error("❌ fetchSurveys: PUBLIC FETCH ERROR:", sError);
+        diag.push('sb=' + (sError?.code || '') + ':' + (sError?.message || String(sError)));
+      }
       if (sData) {
         console.log(`✅ fetchSurveys: Fetched ${sData.length} surveys for query "${query}". Total matching count: ${count}`);
         if (query && sData.length === 0) {
@@ -2547,6 +2585,7 @@ function App() {
 
       if (allSurveys.length > 0) {
         setListLoadError(false);
+        setListLoadErrorDetail('');
         const updatedList = allSurveys.map(s => {
           let isOfficialPattern = s.is_official === true;
           const isLegacy = new Date(s.created_at) < new Date('2026-03-19T00:00:00Z');
@@ -2647,6 +2686,7 @@ function App() {
           });
           if (surveysCountRef.current === 0 && cachedBackup.length === 0) {
             setListLoadError(true);
+            setListLoadErrorDetail(formatDiag());
           }
           // 4G/5G回線で通信エラーになった場合は3.5秒後に自動でサイレント再取得
           setTimeout(() => {
@@ -2672,6 +2712,7 @@ function App() {
       });
       if (surveysCountRef.current === 0 && cachedBackup.length === 0) {
         setListLoadError(true);
+        setListLoadErrorDetail(formatDiag('crash=' + (err?.name || '') + ':' + (err?.message || String(err))));
       }
     } finally {
       if (safetyTimeoutId) clearTimeout(safetyTimeoutId);
@@ -4104,10 +4145,12 @@ function App() {
                   levelInfo={levelInfo}
                   globalOnlineCount={globalOnlineCount}
                   listLoadError={listLoadError}
+                  listLoadErrorDetail={listLoadErrorDetail}
                   onRetryLoad={async () => {
                     window.__EARLY_FETCH_CACHE__ = null;
                     window.__INITIAL_DATA_PROMISE__ = null;
                     setListLoadError(false);
+                    setListLoadErrorDetail('');
                     await Promise.all([
                       fetchSurveys(user, false, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag),
                       fetchSidebarData()
