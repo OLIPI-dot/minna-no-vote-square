@@ -179,6 +179,21 @@
       "url": "https://www.minna-no-vote-square.com/"
     }
   </script>
+  <script>
+    // 🔄 デプロイ直後に古いタブのチャンクが取得できなかったときだけ、60秒に1回まで自動で最新HTMLへ復帰する
+    window.addEventListener('error', function(e) {
+      try {
+        var el = e && e.target;
+        if (el && el.tagName === 'SCRIPT' && /\/assets\/index-/.test(el.src || '')) {
+          var prev = Number(sessionStorage.getItem('min_ake_chunk_reload_ts') || 0);
+          if (!prev || Date.now() - prev > 60000) {
+            sessionStorage.setItem('min_ake_chunk_reload_ts', String(Date.now()));
+            location.reload();
+          }
+        }
+      } catch (err) {}
+    }, true);
+  </script>
 </head>
 
 <body>

@@ -2276,6 +2276,20 @@ function App() {
           setTotalVotes(edgeObj.totalVotes);
           try { localStorage.setItem('min_ake_cached_total_votes_v1', String(edgeObj.totalVotes)); } catch {}
         }
+
+        if (edgeObj?.fetchedAt) {
+          const ageMs = Date.now() - new Date(edgeObj.fetchedAt).getTime();
+          if (!Number.isNaN(ageMs) && ageMs > 90 * 1000 && Date.now() - lastStaleBgRefreshRef.current > 30 * 1000) {
+            lastStaleBgRefreshRef.current = Date.now();
+            setTimeout(() => {
+              if (myFetchId === surveyFetchRequestIdRef.current) {
+                window.__EARLY_FETCH_CACHE__ = null;
+                window.__INITIAL_DATA_PROMISE__ = null;
+                fetchSurveys(currentUser, true, page, category, query, currentTab, sort, pop, tag);
+              }
+            }, 1500);
+          }
+        }
         return true;
       };
 
@@ -2785,6 +2799,7 @@ function App() {
   const surveysCountRef = useRef(0);
   const popularCountRef = useRef(0);
   const hydratedSidebarFromEdgeRef = useRef(false);
+  const lastStaleBgRefreshRef = useRef(0);
   surveysCountRef.current = surveys.length;
   popularCountRef.current = popularSurveys.length;
 
