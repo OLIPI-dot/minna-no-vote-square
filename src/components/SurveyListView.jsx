@@ -54,6 +54,7 @@ const SurveyListView = ({
   onRefresh,
   listLoadError = false,
   listLoadErrorDetail = '',
+  staleListDetail = '',
   onRetryLoad
 }) => {
   const [brokenImages, setBrokenImages] = React.useState(new Set());
@@ -1084,6 +1085,23 @@ const SurveyListView = ({
 
           return (
             <>
+              {staleListDetail && (
+                <div style={{ marginBottom: '12px', padding: '10px 14px', borderRadius: '12px', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', fontSize: '0.82rem', lineHeight: '1.6' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ fontWeight: '700' }}>🐰 最新記事の取得がうまくいかなかったため、前回保存した一覧を表示しています</span>
+                    <button
+                      type="button"
+                      onClick={() => (onRetryLoad ? onRetryLoad() : (onRefresh && onRefresh()))}
+                      style={{ background: '#f59e0b', color: '#fff', border: 'none', borderRadius: '999px', padding: '4px 12px', fontSize: '0.76rem', fontWeight: '800', cursor: 'pointer' }}
+                    >
+                      🔄 もういちど取得
+                    </button>
+                  </div>
+                  <div style={{ marginTop: '6px', fontSize: '0.7rem', color: '#a16207', wordBreak: 'break-all', userSelect: 'text' }}>
+                    確認用メモ：{staleListDetail}
+                  </div>
+                </div>
+              )}
               {currentItems.map((s, idx) => {
                 const realIdx = (currentPage - 1) * ITEMS_PER_PAGE + idx;
                 const isEnded = s.deadline && new Date(s.deadline) < new Date();

@@ -16,6 +16,7 @@ export default async function handler(req, res) {
     return res.status(503).json({ error: 'upstream_unavailable' });
   }
 
+  const isFresh = req.query?.fresh === '1' || req.query?.fresh === 'true';
   const supabase = createClient(supabaseUrl, supabaseAnonKey);
   const now = new Date();
   const nowIso = now.toISOString();
@@ -82,7 +83,11 @@ export default async function handler(req, res) {
     const totalVotesData = totalVotesRes?.data;
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=3600');
+    if (isFresh) {
+      res.setHeader('Cache-Control', 'no-store');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=60, stale-while-revalidate=300');
+    }
     return res.status(200).json({
       surveys: topSurveys,
       officialCount: topRes?.count ?? topSurveys.length,

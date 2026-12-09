@@ -88,7 +88,7 @@
       }
 
       window.__INITIAL_DATA_PROMISE__ = (isProdOrigin
-        ? fetchWithTimeout('/api/top-surveys', {}, 6000, 'default')
+        ? fetchWithTimeout('/api/top-surveys', {}, 6000, 'no-store')
             .then(function(r) {
               if (!r.ok) {
                 logDiag('top:' + r.status);

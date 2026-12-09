@@ -183,6 +183,7 @@ function App() {
   const [detailLoadError, setDetailLoadError] = useState(false);
   const [listLoadError, setListLoadError] = useState(false);
   const [listLoadErrorDetail, setListLoadErrorDetail] = useState('');
+  const [staleListDetail, setStaleListDetail] = useState('');
 
   const fetchOptionsWithRetry = async (surveyId) => {
     if (!surveyId) return { options: [], error: null };
@@ -2190,15 +2191,17 @@ function App() {
     const myFetchId = ++surveyFetchRequestIdRef.current;
 
     // 🚀 Early Fetch を使う条件: 初回ロード ＆ フィルタなし ＆ 新着順
-    const isFirstLoad = !silent && page === 1 && (!category || category === 'すべて') && !query && !tag && currentTab === 'official' && sort === 'latest';
+    const isDefaultTopView = page === 1 && (!category || category === 'すべて') && !query && !tag && currentTab === 'official' && sort === 'latest';
+    const isFirstLoad = !silent && isDefaultTopView;
 
     let safetyTimeoutId = null;
     if (!silent) {
       setListLoadError(false);
       setListLoadErrorDetail('');
+      setStaleListDetail('');
     }
     const diag = [
-      'v=1207c',
+      'v=1209a',
       'url=' + (typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : ''),
       'mode=' + sort + '/' + currentTab + '/p' + page,
       'dt=' + new Date().toISOString().slice(0, 10),
@@ -2223,6 +2226,8 @@ function App() {
         if (surveysCountRef.current === 0) {
           setListLoadError(true);
           setListLoadErrorDetail(formatDiag('to=20s'));
+        } else {
+          setStaleListDetail(formatDiag('to=20s'));
         }
       }, 20000);
     }
@@ -2277,7 +2282,7 @@ function App() {
           try { localStorage.setItem('min_ake_cached_total_votes_v1', String(edgeObj.totalVotes)); } catch {}
         }
 
-        if (edgeObj?.fetchedAt) {
+        if (!silent && edgeObj?.fetchedAt) {
           const ageMs = Date.now() - new Date(edgeObj.fetchedAt).getTime();
           if (!Number.isNaN(ageMs) && ageMs > 90 * 1000 && Date.now() - lastStaleBgRefreshRef.current > 30 * 1000) {
             lastStaleBgRefreshRef.current = Date.now();
@@ -2326,26 +2331,29 @@ function App() {
         window.__INITIAL_DATA_PROMISE__ = null;
       }
 
-      // 🌐 再読み込みボタン押下時やEarly Fetch時間切れ時は、まず本番Edgeスナップショット(/api/top-surveys)から軽量取得
+      // 🌐 再読み込みボタン押下時や手動🔄更新時は、ヘッダー不要の同一オリジン窓口(/api/top-surveys)から取得（silent時はfresh=1でDB直結）
       const isProdOrigin = typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname);
-      if (isFirstLoad && !sData && isProdOrigin) {
+      if (isDefaultTopView && !sData && isProdOrigin) {
+        const edgeUrl = silent ? ('/api/top-surveys?fresh=1&_t=' + Date.now()) : '/api/top-surveys';
         const edgeCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const edgeTimer = edgeCtrl ? setTimeout(() => edgeCtrl.abort(), 8000) : null;
         try {
-          const edgeRes = await fetch('/api/top-surveys', edgeCtrl ? { signal: edgeCtrl.signal } : undefined);
+          const edgeOpts = { cache: 'no-store' };
+          if (edgeCtrl) edgeOpts.signal = edgeCtrl.signal;
+          const edgeRes = await fetch(edgeUrl, edgeOpts);
           if (edgeRes.ok) {
             const edgeJson = await edgeRes.json();
             if (applyEdgePayload(edgeJson)) {
               window.__EARLY_FETCH_CACHE__ = { data: edgeJson, ts: Date.now() };
-              diag.push('edge=ok');
+              diag.push(silent ? 'fresh=ok' : 'edge=ok');
             } else {
-              diag.push('edge=empty');
+              diag.push(silent ? 'fresh=empty' : 'edge=empty');
             }
           } else {
-            diag.push('edge=http:' + edgeRes.status);
+            diag.push((silent ? 'fresh=http:' : 'edge=http:') + edgeRes.status);
           }
         } catch (e) {
-          diag.push('edge=err(' + (e?.name || e?.message || 'fail') + ')');
+          diag.push((silent ? 'fresh=err(' : 'edge=err(') + (e?.name || e?.message || 'fail') + ')');
           console.warn("Edge snapshot fallback failed, using direct query:", e);
         } finally {
           if (edgeTimer) clearTimeout(edgeTimer);
@@ -2600,6 +2608,7 @@ function App() {
       if (allSurveys.length > 0) {
         setListLoadError(false);
         setListLoadErrorDetail('');
+        setStaleListDetail('');
         const updatedList = allSurveys.map(s => {
           let isOfficialPattern = s.is_official === true;
           const isLegacy = new Date(s.created_at) < new Date('2026-03-19T00:00:00Z');
@@ -2701,6 +2710,8 @@ function App() {
           if (surveysCountRef.current === 0 && cachedBackup.length === 0) {
             setListLoadError(true);
             setListLoadErrorDetail(formatDiag());
+          } else {
+            setStaleListDetail(formatDiag());
           }
           // 4G/5G回線で通信エラーになった場合は3.5秒後に自動でサイレント再取得
           setTimeout(() => {
@@ -2727,6 +2738,8 @@ function App() {
       if (surveysCountRef.current === 0 && cachedBackup.length === 0) {
         setListLoadError(true);
         setListLoadErrorDetail(formatDiag('crash=' + (err?.name || '') + ':' + (err?.message || String(err))));
+      } else {
+        setStaleListDetail(formatDiag('crash=' + (err?.name || '') + ':' + (err?.message || String(err))));
       }
     } finally {
       if (safetyTimeoutId) clearTimeout(safetyTimeoutId);
@@ -4161,11 +4174,13 @@ function App() {
                   globalOnlineCount={globalOnlineCount}
                   listLoadError={listLoadError}
                   listLoadErrorDetail={listLoadErrorDetail}
+                  staleListDetail={staleListDetail}
                   onRetryLoad={async () => {
                     window.__EARLY_FETCH_CACHE__ = null;
                     window.__INITIAL_DATA_PROMISE__ = null;
                     setListLoadError(false);
                     setListLoadErrorDetail('');
+                    setStaleListDetail('');
                     await Promise.all([
                       fetchSurveys(user, false, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag),
                       fetchSidebarData()
@@ -4174,6 +4189,7 @@ function App() {
                   onRefresh={async () => {
                     window.__EARLY_FETCH_CACHE__ = null;
                     window.__INITIAL_DATA_PROMISE__ = null;
+                    setStaleListDetail('');
                     await Promise.all([
                       fetchSurveys(user, true, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag),
                       fetchSidebarData()
