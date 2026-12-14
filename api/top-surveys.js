@@ -51,9 +51,10 @@ export default async function handler(req, res) {
         .or(`deadline.is.null,deadline.gt.${nowIso}`)
         .order('created_at', { ascending: false })
         .limit(150),
-      supabase
-        .rpc('get_total_votes')
-        .then((r) => r, () => ({ data: null }))
+      Promise.race([
+        supabase.rpc('get_total_votes').then((r) => r, () => ({ data: null })),
+        new Promise((resolve) => setTimeout(() => resolve({ data: null }), 2000))
+      ])
     ]);
 
     const topSurveys = topRes?.data;
