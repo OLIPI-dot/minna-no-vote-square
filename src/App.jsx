@@ -1804,6 +1804,16 @@ function App() {
   }
 
   // 🖱️ 検索・ページ以外のフィルタが変わった時は、リストの先頭に戻って見やすくするらび！
+  const formatSeoHeadline = (rawTitle) => {
+    const clean = String(rawTitle || 'アンケート').replace(/\s+/g, ' ').trim();
+    if (clean.length <= 36) return clean;
+    const head = clean.slice(0, 39);
+    const clauseMatch = head.match(/^(.{14,38}?)(?:[。！？]|──|―|、|\s)/);
+    if (clauseMatch && clauseMatch[1]) {
+      return clauseMatch[1].trim();
+    }
+    return clean.slice(0, 30).trim() + '…';
+  };
 
   // 🖱️ ページ遷移時に一番上へ戻る魔法 & 📊 Google Analytics 追跡 & 🔍 SEO 強化魔法 (Meta / JSON-LD)
   useEffect(() => {
@@ -1820,7 +1830,7 @@ function App() {
     // 🔍 SEOメタタグとタイトルの更新（undefined対策・堅牢化！）
     const SITE_BASE_URL = 'https://www.minna-no-vote-square.com';
     const pageTitle = (currentSurvey && currentSurvey.title)
-      ? `${currentSurvey.title} - みんアケ🐰🥕 | みんなのアンケート広場`
+      ? `${formatSeoHeadline(currentSurvey.title)}｜みんなの投票・反応｜みんアケ`
       : (view === 'details'
         ? 'アンケート詳細 - みんアケ🐰🥕 | みんなのアンケート広場'
         : (view === 'list'

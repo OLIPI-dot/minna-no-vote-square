@@ -15,6 +15,17 @@ function escapeHtml(unsafe) {
     .replace(/\s+/g, " "); // 改行・連続空白を綺麗にスペース変換
 }
 
+function formatSeoHeadline(rawTitle) {
+  const clean = String(rawTitle || 'アンケート').replace(/\s+/g, ' ').trim();
+  if (clean.length <= 36) return clean;
+  const head = clean.slice(0, 39);
+  const clauseMatch = head.match(/^(.{14,38}?)(?:[。！？]|──|―|、|\s)/);
+  if (clauseMatch && clauseMatch[1]) {
+    return clauseMatch[1].trim();
+  }
+  return clean.slice(0, 30).trim() + '…';
+}
+
 // 🌸 [[SUMMARY: ...]] から構造化データを抽出するヘルパー
 function extractSummaryData(rawDesc) {
   if (!rawDesc) return { points: [], rabiComment: '', keywordTitle: '', keywordDesc: '', surveyQuestion: '', netizenComments: [], plainText: '' };
@@ -175,7 +186,8 @@ export default async function handler(req, res) {
     }
 
     // 3. OGP ＆ SEO用メタ情報を生成（正規URLは常に www ありに統一）
-    const title = escapeHtml(`📊「${survey.title}」【みんなの本音・投票結果】| みんアケ🐰🥕`);
+    const seoHeadline = formatSeoHeadline(survey.title);
+    const title = escapeHtml(`${seoHeadline}｜みんなの投票・反応｜みんアケ`);
     const cleanDesc = escapeHtml(formatCleanDescription(survey.description, survey.title));
     const siteUrl = `${CANONICAL_BASE_URL}/s/${surveyId}`;
 
