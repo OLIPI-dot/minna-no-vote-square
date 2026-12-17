@@ -4,11 +4,18 @@
   <subtitle>みんなの本音が集まる広場。最新のトレンドやニュースについてアンケート実施中！</subtitle>
   <link href="https://www.minna-no-vote-square.com/atom.xml" rel="self"/>
   <link href="https://www.minna-no-vote-square.com/"/>
-  <updated>2026-12-16T12:52:27.621Z</updated>
+  <updated>2026-12-17T02:22:21.807Z</updated>
   <id>https://www.minna-no-vote-square.com/</id>
   <author>
     <name>守護霊らび</name>
   </author>
+  <entry>
+    <title>Ashirase、視覚障害者の移動を支えるAR・音声屋内ナビ「IndoorFlow」体験会を12/24にゆめタウン広島で開催</title>
+    <link href="https://www.minna-no-vote-square.com/s/24446"/>
+    <id>https://www.minna-no-vote-square.com/s/24446</id>
+    <updated>2026-12-17T02:17:08.487Z</updated>
+    <summary>株式会社Ashiraseが開発するIndoorFlow（インドアフロー：GPSが届きにくい屋内で正確に道案内するナビゲーション）の体験会が、ゆめタウン広島で開催。スマホで簡単に施設内を案内します。 視覚障害者の移動を支援する「RCCラジオ・チャリティ・ミュージックソン」の公開放送に合わせて提供。QRコードを読み取るだけで、アプリ不要のWeb上で案内を受けられます。 IndoorFlowのような技術...</summary>
+  </entry>
   <entry>
     <title>赤ブーブー通信社、東京ビッグサイトで開催の同人誌即売会で警備強化 前週に「コミティア」で自傷行為が発生</title>
     <link href="https://www.minna-no-vote-square.com/s/24445"/>
@@ -351,12 +358,5 @@
     <id>https://www.minna-no-vote-square.com/s/24397</id>
     <updated>2026-12-13T07:45:54.566Z</updated>
     <summary>小学館は『ポケットモンスターSPECIAL（ポケットモンスター スペシャル）』最新65巻の書影を公開。通巻版として約4年ぶりの新刊となり、2026年12月25日に発売が予定されている。 今巻でORAS編を描く第13章が満を持して完結。描き下ろし満載の内容となっており、さらにファンが長年待ち望んでいたサン・ムーン編である第14章もついに通巻版でスタートする。 ポケスペの通巻版65巻が約4年ぶりに登場...</summary>
-  </entry>
-  <entry>
-    <title>東映アニメーション、新作発表へ 『学マス』キャラクター原案の南野あきがデザイン担当</title>
-    <link href="https://www.minna-no-vote-square.com/s/24396"/>
-    <id>https://www.minna-no-vote-square.com/s/24396</id>
-    <updated>2026-12-13T07:45:25.939Z</updated>
-    <summary>東映アニメーションが謎に包まれた新作アニメプロジェクトを始動。Xアカウント「月読■■■■学園【公式】（ツクヨミガクエン）」にて伏字混じりの情報やイラスト、意味深な特別映像が順次公開されています。 キャラクターデザインは『学園アイドルマスター』原案などで知られる人気イラストレーターの南野あき氏が担当。在校生や転校生として描かれた魅力的な4人のキャラクターイラストが公開され注目を集めています。 東映ア...</summary>
   </entry>
 </feed>
