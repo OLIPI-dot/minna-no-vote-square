@@ -2214,7 +2214,7 @@ function App() {
   // 🌸 サクラ（水増し）解除：データベースの本物の数字をそのまま表示するらび！
   const applySakuraStats = (s) => s;
 
-  const fetchSurveys = async (currentUser, silent = false, page = 1, category = null, query = '', currentTab = 'official', sort = 'latest', pop = 'trending', tag = '') => {
+  const fetchSurveys = async (currentUser, silent = false, page = 1, category = null, query = '', currentTab = 'official', sort = 'latest', pop = 'trending', tag = '', showErrorIfSilent = false) => {
     const myFetchId = ++surveyFetchRequestIdRef.current;
 
     // 🚀 Early Fetch を使う条件: 初回ロード ＆ フィルタなし ＆ 新着順
@@ -2228,7 +2228,7 @@ function App() {
       setStaleListDetail('');
     }
     const diag = [
-      'v=1217a',
+      'v=1217b',
       'url=' + (typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : ''),
       'mode=' + sort + '/' + currentTab + '/p' + page,
       'dt=' + new Date().toISOString().slice(0, 10),
@@ -2364,7 +2364,7 @@ function App() {
       if (isDefaultTopView && !sData && isProdOrigin && !earlyTopFailed) {
         const edgeUrl = silent ? ('/api/top-surveys?fresh=1&_t=' + Date.now()) : '/api/top-surveys';
         const edgeCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const edgeTimer = edgeCtrl ? setTimeout(() => edgeCtrl.abort(), silent ? 4500 : 8000) : null;
+        const edgeTimer = edgeCtrl ? setTimeout(() => edgeCtrl.abort(), silent ? 6500 : 8000) : null;
         try {
           const edgeOpts = { cache: 'no-store' };
           if (edgeCtrl) edgeOpts.signal = edgeCtrl.signal;
@@ -2738,15 +2738,17 @@ function App() {
           if (surveysCountRef.current === 0 && cachedBackup.length === 0) {
             setListLoadError(true);
             setListLoadErrorDetail(formatDiag());
-          } else {
+          } else if (!silent || showErrorIfSilent) {
             setStaleListDetail(formatDiag());
           }
-          // 4G/5G回線で通信エラーになった場合は3.5秒後に自動でサイレント再取得
-          setTimeout(() => {
-            if (myFetchId === surveyFetchRequestIdRef.current) {
-              fetchSurveys(currentUser, true, page, category, query, currentTab, sort, pop, tag);
-            }
-          }, 3500);
+          // 初回表示や手動更新で失敗した場合のみ、3.5秒後に1回だけ自動でサイレント再取得する
+          if (!silent || showErrorIfSilent) {
+            setTimeout(() => {
+              if (myFetchId === surveyFetchRequestIdRef.current) {
+                fetchSurveys(currentUser, true, page, category, query, currentTab, sort, pop, tag);
+              }
+            }, 3500);
+          }
         } else {
           setSurveys([]);
         }
@@ -2766,7 +2768,7 @@ function App() {
       if (surveysCountRef.current === 0 && cachedBackup.length === 0) {
         setListLoadError(true);
         setListLoadErrorDetail(formatDiag('crash=' + (err?.name || '') + ':' + (err?.message || String(err))));
-      } else {
+      } else if (!silent || showErrorIfSilent) {
         setStaleListDetail(formatDiag('crash=' + (err?.name || '') + ':' + (err?.message || String(err))));
       }
     } finally {
@@ -4219,7 +4221,7 @@ function App() {
                     window.__INITIAL_DATA_PROMISE__ = null;
                     setStaleListDetail('');
                     await Promise.all([
-                      fetchSurveys(user, true, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag),
+                      fetchSurveys(user, true, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag, true),
                       fetchSidebarData()
                     ]);
                   }}
