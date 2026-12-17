@@ -2211,7 +2211,7 @@ function App() {
       setStaleListDetail('');
     }
     const diag = [
-      'v=1209a',
+      'v=1217a',
       'url=' + (typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : ''),
       'mode=' + sort + '/' + currentTab + '/p' + page,
       'dt=' + new Date().toISOString().slice(0, 10),
@@ -2343,10 +2343,11 @@ function App() {
 
       // 🌐 再読み込みボタン押下時や手動🔄更新時は、ヘッダー不要の同一オリジン窓口(/api/top-surveys)から取得（silent時はfresh=1でDB直結）
       const isProdOrigin = typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname);
-      if (isDefaultTopView && !sData && isProdOrigin) {
+      const earlyTopFailed = !silent && typeof window !== 'undefined' && Array.isArray(window.__EARLY_FETCH_DIAG__) && window.__EARLY_FETCH_DIAG__.some(s => String(s).startsWith('top:ERR'));
+      if (isDefaultTopView && !sData && isProdOrigin && !earlyTopFailed) {
         const edgeUrl = silent ? ('/api/top-surveys?fresh=1&_t=' + Date.now()) : '/api/top-surveys';
         const edgeCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const edgeTimer = edgeCtrl ? setTimeout(() => edgeCtrl.abort(), 8000) : null;
+        const edgeTimer = edgeCtrl ? setTimeout(() => edgeCtrl.abort(), silent ? 4500 : 8000) : null;
         try {
           const edgeOpts = { cache: 'no-store' };
           if (edgeCtrl) edgeOpts.signal = edgeCtrl.signal;

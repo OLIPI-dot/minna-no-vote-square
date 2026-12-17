@@ -4,6 +4,7 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
 const isProdOrigin = typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname);
+let proxyUnhealthyUntil = 0;
 
 // 📱 スマホ・iPad Safariでスリープ復帰時や古いセッション残存時、または外部ドメインブロック時でも
 // 記事一覧・人気ランキング・タイムラインが確実に読み込める高耐久カスタムfetch
@@ -68,28 +69,104 @@ const resilientFetch = async (input, init = {}) => {
   const initialHeaders = isPublicRead ? buildAnonHeaders() : (init?.headers || undefined);
   const proxyUrl = toSameOriginProxyUrl(urlStr);
 
-  // 🚀 本番環境では REST 通信を同一オリジン中継(/sb-rest/)優先にし、外部ドメイン遅延・ITPを回避する
+  // 🚀 本番環境では REST 通信を同一オリジン中継(/sb-rest/)優先にしつつ、2秒超の詰まり時は直接通信を並走させる
   if (isRest && proxyUrl) {
-    try {
-      const res = await doFetchWithTimeout(proxyUrl, initialHeaders, isRestGet ? 8000 : 12000);
-      if (isRestGet && !res.ok) {
+    if (isRestGet) {
+      if (Date.now() < proxyUnhealthyUntil) {
         try {
-          const fallbackRes = await doFetchWithTimeout(urlStr, buildAnonHeaders(), 8500);
-          if (fallbackRes.ok) return fallbackRes;
-        } catch {}
-      }
-      return res;
-    } catch {
-      const retryHeaders = isRestGet || isPublicRead ? buildAnonHeaders() : (init?.headers || undefined);
-      try {
-        return await doFetchWithTimeout(urlStr, retryHeaders, 8500);
-      } catch (directErr) {
-        if (isRestGet) {
-          await new Promise(r => setTimeout(r, 250));
-          return await doFetchWithTimeout(proxyUrl, retryHeaders, 8500);
+          const directRes = await doFetchWithTimeout(urlStr, buildAnonHeaders(), 7000);
+          if (directRes.ok) return directRes;
+          try {
+            const proxyRes = await doFetchWithTimeout(proxyUrl, initialHeaders, 7000);
+            if (proxyRes.ok) return proxyRes;
+          } catch {}
+          return directRes;
+        } catch {
+          return await doFetchWithTimeout(proxyUrl, initialHeaders, 7000);
         }
-        throw directErr;
       }
+
+      return await new Promise((resolve, reject) => {
+        let settled = false;
+        let directStarted = false;
+        let pending = 1;
+        let hedgeTimer = null;
+        let lastRes = null;
+        let lastErr = null;
+        const startTs = Date.now();
+
+        const finishOk = (res, fromDirect) => {
+          if (settled) return;
+          settled = true;
+          if (hedgeTimer) {
+            clearTimeout(hedgeTimer);
+            hedgeTimer = null;
+          }
+          if (fromDirect && (Date.now() - startTs > 1800 || lastErr || (lastRes && !lastRes.ok))) {
+            proxyUnhealthyUntil = Date.now() + 60000;
+          }
+          resolve(res);
+        };
+
+        const checkDone = () => {
+          pending -= 1;
+          if (!settled && pending <= 0 && directStarted) {
+            if (lastRes) resolve(lastRes);
+            else reject(lastErr || new Error('REST fetch failed'));
+          }
+        };
+
+        const startDirect = () => {
+          if (settled || directStarted) return;
+          directStarted = true;
+          pending += 1;
+          doFetchWithTimeout(urlStr, buildAnonHeaders(), 7500)
+            .then((res) => {
+              if (res.ok) finishOk(res, true);
+              else {
+                lastRes = lastRes || res;
+                checkDone();
+              }
+            })
+            .catch((err) => {
+              lastErr = err;
+              checkDone();
+            });
+        };
+
+        hedgeTimer = setTimeout(startDirect, 2000);
+
+        doFetchWithTimeout(proxyUrl, initialHeaders, 7500)
+          .then((res) => {
+            if (res.ok) {
+              finishOk(res, false);
+            } else {
+              lastRes = res;
+              if (hedgeTimer) {
+                clearTimeout(hedgeTimer);
+                hedgeTimer = null;
+              }
+              if (!directStarted) startDirect();
+              checkDone();
+            }
+          })
+          .catch((err) => {
+            lastErr = err;
+            if (hedgeTimer) {
+              clearTimeout(hedgeTimer);
+              hedgeTimer = null;
+            }
+            if (!directStarted) startDirect();
+            checkDone();
+          });
+      });
+    }
+
+    try {
+      return await doFetchWithTimeout(proxyUrl, initialHeaders, 12000);
+    } catch {
+      const retryHeaders = isPublicRead ? buildAnonHeaders() : (init?.headers || undefined);
+      return await doFetchWithTimeout(urlStr, retryHeaders, 8500);
     }
   }
 

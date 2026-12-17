@@ -64,52 +64,82 @@
           });
       }
 
-      function fetchProxyThenDirect() {
-        return fetchWithTimeout('/sb-rest/' + queryPath, headers, 8000, 'no-store')
+      function fetchTopSurveys() {
+        return fetchWithTimeout('/api/top-surveys', {}, 8000, 'no-store')
           .then(function(r) {
             if (!r.ok) {
-              logDiag('px:' + r.status);
-              return fetchDirectWrapped();
+              logDiag('top:' + r.status);
+              return null;
             }
-            return r.json().then(function(arr) {
-              var n = Array.isArray(arr) ? arr.length : 'noarr';
-              logDiag('px:' + r.status + '(' + n + ')');
-              if (Array.isArray(arr) && arr.length > 0) return { surveys: arr };
-              return fetchDirectWrapped();
+            return r.json().then(function(d) {
+              var n = (d && Array.isArray(d.surveys)) ? d.surveys.length : 'nojson';
+              logDiag('top:' + r.status + '(' + n + ')');
+              return (d && Array.isArray(d.surveys) && d.surveys.length > 0) ? d : null;
             }, function(pe) {
-              logDiag('px:JSON(' + (pe && pe.message ? pe.message : 'err') + ')');
-              return fetchDirectWrapped();
+              logDiag('top:JSON(' + (pe && pe.message ? pe.message : 'err') + ')');
+              return null;
             });
           })
           .catch(function(err) {
-            logDiag('px:ERR(' + (err && (err.name || err.message) ? (err.name || err.message) : 'fail') + ')');
-            return fetchDirectWrapped();
+            logDiag('top:ERR(' + (err && (err.name || err.message) ? (err.name || err.message) : 'fail') + ')');
+            return null;
           });
       }
 
-      window.__INITIAL_DATA_PROMISE__ = (isProdOrigin
-        ? fetchWithTimeout('/api/top-surveys', {}, 6000, 'no-store')
-            .then(function(r) {
-              if (!r.ok) {
-                logDiag('top:' + r.status);
-                return fetchProxyThenDirect();
+      function fetchHedgedTopData() {
+        return new Promise(function(resolve) {
+          var settled = false;
+          var directStarted = false;
+          var pending = 1;
+          var hedgeTimer = null;
+
+          function finish(payload) {
+            if (settled) return;
+            settled = true;
+            if (hedgeTimer) {
+              clearTimeout(hedgeTimer);
+              hedgeTimer = null;
+            }
+            resolve(payload);
+          }
+
+          function onNull() {
+            pending -= 1;
+            if (pending <= 0 && directStarted) {
+              finish(null);
+            }
+          }
+
+          function startDirect() {
+            if (settled || directStarted) return;
+            directStarted = true;
+            pending += 1;
+            fetchDirectWrapped().then(function(d) {
+              if (d) finish(d);
+              else onNull();
+            });
+          }
+
+          hedgeTimer = setTimeout(startDirect, 1200);
+
+          fetchTopSurveys().then(function(d) {
+            if (d) {
+              finish(d);
+            } else {
+              if (hedgeTimer) {
+                clearTimeout(hedgeTimer);
+                hedgeTimer = null;
               }
-              return r.json().then(function(d) {
-                var n = (d && Array.isArray(d.surveys)) ? d.surveys.length : 'nojson';
-                logDiag('top:' + r.status + '(' + n + ')');
-                if (d && Array.isArray(d.surveys) && d.surveys.length > 0) return d;
-                return fetchProxyThenDirect();
-              }, function(pe) {
-                logDiag('top:JSON(' + (pe && pe.message ? pe.message : 'err') + ')');
-                return fetchProxyThenDirect();
-              });
-            })
-            .catch(function(err) {
-              logDiag('top:ERR(' + (err && (err.name || err.message) ? (err.name || err.message) : 'fail') + ')');
-              return fetchProxyThenDirect();
-            })
-        : fetchDirectWrapped()
-      )
+              if (!directStarted) {
+                startDirect();
+              }
+              onNull();
+            }
+          });
+        });
+      }
+
+      window.__INITIAL_DATA_PROMISE__ = (isProdOrigin ? fetchHedgedTopData() : fetchDirectWrapped())
         .then(function(payload) {
           // 🖼️ LCP画像の「真・最速」プリロード！1枚目のYouTubeサムネイルを特定して先行読み込みするらび！
           var first = payload && payload.surveys && payload.surveys[0];
