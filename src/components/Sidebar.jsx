@@ -459,7 +459,7 @@ const Sidebar = ({
                     opacity: isSidebarLoggingIn ? 0.7 : 1
                   }}
                 >
-                  <span>{isSidebarLoggingIn ? '🔄' : '☁️'}</span> {isSidebarLoggingIn ? 'Googleへ接続中...' : 'Googleログインして同期'}
+                  <span>{isSidebarLoggingIn ? '🔄' : '☁️'}</span> {isSidebarLoggingIn ? 'ログイン中…' : 'Googleログインして同期'}
                 </button>
               </div>
             )}

@@ -176,12 +176,12 @@ const resilientFetch = async (input, init = {}) => {
     }
   }
 
-  // 🛡️ Auth 通信は通常どおり直接接続を優先し、ブロック・タイムアウト時のみ /sb-auth/ へフォールバック
+  // 🛡️ Auth 通信は通常どおり直接接続を優先し、ブロック・タイムアウト時は5秒で /sb-auth/ へフォールバック（ワンタイムコード重複防止のため並列レースはしない）
   if (isAuth && proxyUrl) {
     try {
-      return await doFetchWithTimeout(urlStr, initialHeaders, 12000);
+      return await doFetchWithTimeout(urlStr, initialHeaders, 5000);
     } catch {
-      return await doFetchWithTimeout(proxyUrl, initialHeaders, 8000);
+      return await doFetchWithTimeout(proxyUrl, initialHeaders, 7000);
     }
   }
 

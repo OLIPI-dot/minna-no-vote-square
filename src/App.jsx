@@ -144,7 +144,38 @@ function App() {
     const params = new URLSearchParams(window.location.search);
     return (params.has('id') || params.has('s') || window.location.pathname.startsWith('/s/')) ? 'details' : 'list';
   }); // 🏷️ 'list' or 'details' or 'create'
-  const [user, setUser] = useState(null);
+  const getInitialCachedUser = () => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return null;
+      let raw = window.localStorage.getItem('sb-ssmkasmtdnojdicdpdfg-auth-token');
+      if (!raw) {
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const k = window.localStorage.key(i);
+          if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
+            raw = window.localStorage.getItem(k);
+            break;
+          }
+        }
+      }
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return (parsed?.user?.id && parsed?.refresh_token) ? parsed.user : null;
+    } catch {
+      return null;
+    }
+  };
+  const hasAuthCallbackInUrl = () => {
+    try {
+      if (typeof window === 'undefined') return false;
+      const hashParams = new URLSearchParams(window.location.hash.substring(1));
+      const searchParams = new URLSearchParams(window.location.search);
+      return Boolean(hashParams.get('access_token') || searchParams.get('code'));
+    } catch {
+      return false;
+    }
+  };
+  const [user, setUser] = useState(getInitialCachedUser);
+  const [isAuthLoading, setIsAuthLoading] = useState(hasAuthCallbackInUrl);
   const getInitialSsrDetail = () => {
     try {
       if (typeof window === 'undefined' || !window.__SSR_SURVEY_DATA__?.survey) return null;
@@ -1067,8 +1098,11 @@ function App() {
         }
       } catch (e) {
         console.error('Error handling auth params:', e);
+      } finally {
+        setIsAuthLoading(false);
       }
     };
+    const hadUrlCallback = hasAuthCallbackInUrl();
     handleUrlAuthParams();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
@@ -1088,7 +1122,7 @@ function App() {
       if (session?.user) {
         // 先にローカルセッションのユーザーを即座に反映し、裏で最新メタデータを1回だけ取得
         handleAuthExp(session.user);
-      } else {
+      } else if (!error && !hadUrlCallback) {
         handleAuthExp(null);
       }
     }).catch(err => {
@@ -4175,6 +4209,7 @@ function App() {
                   SiteConceptSection={SiteConceptSection}
                   AdSenseBox={AdSenseBox}
                   user={user}
+                  isAuthLoading={isAuthLoading}
                   isAdmin={isAdmin}
                   isLoading={isLoading}
                   debouncedSearchQuery={debouncedSearchQuery}
@@ -4395,6 +4430,7 @@ function App() {
                   handleShareResult={handleShareResult}
                   likedSurveys={likedSurveys}
                   user={user}
+                  isAuthLoading={isAuthLoading}
                   isAdmin={isAdmin}
                   isEditingCategory={isEditingCategory}
                   setIsEditingCategory={setIsEditingCategory}

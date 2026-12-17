@@ -23,7 +23,7 @@ const SurveyListView = ({
   Pagination,
   SiteConceptSection,
   AdSenseBox,
-  user, isAdmin,
+  user, isAuthLoading = false, isAdmin,
   isLoading,
   totalVotes,
   surveyTitle, setSurveyTitle,
@@ -453,13 +453,15 @@ const SurveyListView = ({
               ログアウト
             </button>
           </div>
-        ) : (
+        ) : (() => {
+          const showLoggingIn = isLoggingIn || isAuthLoading;
+          return (
           <button
             type="button"
             className="google-login-btn"
             onClick={handleGoogleLogin}
-            disabled={isLoggingIn}
-            style={isLoggingIn ? { opacity: 0.7, cursor: 'not-allowed' } : {}}
+            disabled={showLoggingIn}
+            style={showLoggingIn ? { opacity: 0.85, cursor: 'wait' } : {}}
           >
             <div className="google-icon-wrapper">
               <svg viewBox="0 0 24 24">
@@ -469,9 +471,10 @@ const SurveyListView = ({
                 <path fill="#FBBC05" d="M5.266 14.235A7.065 7.065 0 0 1 4.909 12c0-.795.131-1.559.357-2.235L1.24 6.65c-.792 1.636-1.24 3.46-1.24 5.35 0 1.89.448 3.714 1.24 5.35l4.026-3.115z" />
               </svg>
             </div>
-            <span>{isLoggingIn ? '🔄 Googleへ接続中...' : 'Googleでログイン'}</span>
+            <span>{showLoggingIn ? '🔄 ログイン中…' : 'Googleでログイン'}</span>
           </button>
-        )}
+          );
+        })()}
       </div>
 
       <button
@@ -491,7 +494,7 @@ const SurveyListView = ({
         }}>＋</span>
       </button>
 
-      {!user && <SiteConceptSection totalVotes={totalVotes} onLogin={handleGoogleLogin} />}
+      {!user && !isAuthLoading && <SiteConceptSection totalVotes={totalVotes} onLogin={handleGoogleLogin} />}
 
       {/* 🐰 管理者専用：直近の自動投稿ひとことメモ */}
       {isAdmin && botStatusList.length > 0 && (() => {
