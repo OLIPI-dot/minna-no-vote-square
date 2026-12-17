@@ -74,7 +74,7 @@ const resilientFetch = async (input, init = {}) => {
     if (isRestGet) {
       if (Date.now() < proxyUnhealthyUntil) {
         try {
-          const directRes = await doFetchWithTimeout(urlStr, buildAnonHeaders(), 7000);
+          const directRes = await doFetchWithTimeout(urlStr, initialHeaders, 7000);
           if (directRes.ok) return directRes;
           try {
             const proxyRes = await doFetchWithTimeout(proxyUrl, initialHeaders, 7000);
@@ -120,7 +120,7 @@ const resilientFetch = async (input, init = {}) => {
           if (settled || directStarted) return;
           directStarted = true;
           pending += 1;
-          doFetchWithTimeout(urlStr, buildAnonHeaders(), 7500)
+          doFetchWithTimeout(urlStr, initialHeaders, 7500)
             .then((res) => {
               if (res.ok) finishOk(res, true);
               else {
@@ -162,11 +162,17 @@ const resilientFetch = async (input, init = {}) => {
       });
     }
 
+    if (Date.now() < proxyUnhealthyUntil) {
+      try {
+        return await doFetchWithTimeout(urlStr, initialHeaders, 8500);
+      } catch {
+        return await doFetchWithTimeout(proxyUrl, initialHeaders, 10000);
+      }
+    }
     try {
       return await doFetchWithTimeout(proxyUrl, initialHeaders, 12000);
     } catch {
-      const retryHeaders = isPublicRead ? buildAnonHeaders() : (init?.headers || undefined);
-      return await doFetchWithTimeout(urlStr, retryHeaders, 8500);
+      return await doFetchWithTimeout(urlStr, initialHeaders, 8500);
     }
   }
 

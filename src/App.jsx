@@ -198,16 +198,24 @@ function App() {
       }
       try {
         if (attempt >= 1 && typeof window !== 'undefined' && anonKey) {
-          const proxyRes = await fetch(
-            `/sb-rest/options?select=id,name,votes,survey_id&survey_id=eq.${encodeURIComponent(surveyId)}&order=id.asc`,
-            {
+          const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timer = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
+          try {
+            const fetchOpts = {
               headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
               cache: 'no-store'
+            };
+            if (ctrl) fetchOpts.signal = ctrl.signal;
+            const proxyRes = await fetch(
+              `/sb-rest/options?select=id,name,votes,survey_id&survey_id=eq.${encodeURIComponent(surveyId)}&order=id.asc`,
+              fetchOpts
+            );
+            if (proxyRes.ok) {
+              const json = await proxyRes.json();
+              if (Array.isArray(json)) return { options: cleanOpts(json), error: null };
             }
-          );
-          if (proxyRes.ok) {
-            const json = await proxyRes.json();
-            if (Array.isArray(json)) return { options: cleanOpts(json), error: null };
+          } catch {} finally {
+            if (timer) clearTimeout(timer);
           }
         }
         const { data, error } = await supabase
@@ -2040,10 +2048,17 @@ function App() {
         if (myReqId === detailRequestIdRef.current && currentViewRef.current !== 'list') {
           const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
           if (typeof window !== 'undefined' && anonKey) {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
             try {
+              const fetchOpts = {
+                headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` },
+                cache: 'no-store'
+              };
+              if (ctrl) fetchOpts.signal = ctrl.signal;
               const proxyRes = await fetch(
                 `/sb-rest/surveys?select=${detailCols}&id=eq.${encodeURIComponent(surveyId)}`,
-                { headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` }, cache: 'no-store' }
+                fetchOpts
               );
               if (proxyRes.ok) {
                 const json = await proxyRes.json();
@@ -2052,7 +2067,9 @@ function App() {
                   svError = null;
                 }
               }
-            } catch {}
+            } catch {} finally {
+              if (timer) clearTimeout(timer);
+            }
           }
           if (!sv) {
             const retryRes = await supabase.from('surveys').select(detailCols).eq('id', surveyId).maybeSingle();
