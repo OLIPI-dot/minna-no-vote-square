@@ -274,6 +274,7 @@ function App() {
   const [totalVotes, setTotalVotes] = useState(() => {
     try { return Number(localStorage.getItem('min_ake_cached_total_votes_v1')) || 0; } catch { return 0; }
   }); // 📊 サイト全体の総投票数
+  const hydratedTotalVotesFromEdgeRef = useRef(false);
   const [surveyTitle, setSurveyTitle] = useState('');
   const [surveyImage, setSurveyImage] = useState('');
   const [surveyCategory, setSurveyCategory] = useState('');
@@ -1341,7 +1342,7 @@ function App() {
     };
   }, []);
 
-  // 📊 サイト全体の総投票数を取得・同期する魔法（初期表示の一覧通信を邪魔しないよう1.5秒遅らせて開始）
+  // 📊 サイト全体の総投票数を取得・同期する魔法（一覧スナップショットで取得済みなら初回の重複取得をスキップし、定期更新も5分間隔にしてDB負荷を抑える）
   useEffect(() => {
     const fetchTotalVotes = async () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
@@ -1355,8 +1356,10 @@ function App() {
       }
     };
 
-    const initTimer = setTimeout(fetchTotalVotes, 1500);
-    const pollTimer = setInterval(fetchTotalVotes, 60000);
+    const initTimer = setTimeout(() => {
+      if (!hydratedTotalVotesFromEdgeRef.current) fetchTotalVotes();
+    }, 2500);
+    const pollTimer = setInterval(fetchTotalVotes, 5 * 60 * 1000);
 
     return () => {
       clearTimeout(initTimer);
@@ -2306,6 +2309,7 @@ function App() {
 
         if (typeof edgeObj?.totalVotes === 'number' && edgeObj.totalVotes > 0) {
           setTotalVotes(edgeObj.totalVotes);
+          hydratedTotalVotesFromEdgeRef.current = true;
           try { localStorage.setItem('min_ake_cached_total_votes_v1', String(edgeObj.totalVotes)); } catch {}
         }
 
