@@ -1,15 +1,18 @@
 -- 📊 サイト全体の総投票数を返す関数
--- 今あるアンケート（surveys）に紐づく選択肢（options）の票だけを合計します。
--- 削除済みアンケートに残っている選択肢の票は数えません。
+-- 各アンケート(surveys)の total_votes をそのまま集計します（optionsとのJOINをなくして高速化＆タイムアウト防止）。
+create index if not exists idx_surveys_positive_total_votes
+  on public.surveys (total_votes)
+  where total_votes > 0;
+
 create or replace function public.get_total_votes()
 returns bigint
 language sql
 stable
 set search_path = public
 as $$
-  select coalesce(sum(o.votes), 0)::bigint
-  from public.options o
-  join public.surveys s on s.id = o.survey_id;
+  select coalesce(sum(total_votes), 0)::bigint
+  from public.surveys
+  where total_votes > 0;
 $$;
 
 -- ログインしていない人（anon）もバナーで見られるように実行を許可
