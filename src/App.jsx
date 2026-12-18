@@ -2284,7 +2284,11 @@ function App() {
     if (!silent && !hasInitialCache) {
       setIsLoading(true);
       safetyTimeoutId = setTimeout(() => {
-        if (myFetchId !== surveyFetchRequestIdRef.current) return;
+        // 🛡️ 裏の自動更新に追い越されていても、すでに記事があるならスケルトンを必ず解除する
+        if (myFetchId !== surveyFetchRequestIdRef.current) {
+          if (surveysCountRef.current > 0) setIsLoading(false);
+          return;
+        }
         console.warn("⚠️ fetchSurveys: Safety timeout triggered (20s). Forcing isLoading=false.");
         setIsLoading(false);
         if (surveysCountRef.current === 0) {
@@ -2816,7 +2820,8 @@ function App() {
     } finally {
       if (safetyTimeoutId) clearTimeout(safetyTimeoutId);
       // 🛡️ 途中で新しいリクエストに追い越された古いリクエストが、勝手に isLoading=false にして「該当なし」を一瞬出してしまうのを防止！
-      if (!silent && myFetchId === surveyFetchRequestIdRef.current) {
+      // ただし最新のリクエストなら裏の自動更新(silent)でも必ず解除し、スケルトンが出たまま止まるのを防ぐ
+      if (myFetchId === surveyFetchRequestIdRef.current) {
         setIsLoading(false);
       }
     }
