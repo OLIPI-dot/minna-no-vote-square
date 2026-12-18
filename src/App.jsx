@@ -2745,6 +2745,7 @@ function App() {
             return [...updatedList].sort((a, b) => calcScore(b) - calcScore(a)).slice(0, 10);
           });
         }
+        return true;
       } else {
         const filterByQuery = (list) => {
           if (!query || !query.trim()) return list;
@@ -2787,8 +2788,10 @@ function App() {
               }
             }, 3500);
           }
+          return false;
         } else {
           setSurveys([]);
+          return true;
         }
       }
     } catch (err) {
@@ -2809,6 +2812,7 @@ function App() {
       } else if (!silent || showErrorIfSilent) {
         setStaleListDetail(formatDiag('crash=' + (err?.name || '') + ':' + (err?.message || String(err))));
       }
+      return false;
     } finally {
       if (safetyTimeoutId) clearTimeout(safetyTimeoutId);
       // 🛡️ 途中で新しいリクエストに追い越された古いリクエストが、勝手に isLoading=false にして「該当なし」を一瞬出してしまうのを防止！
@@ -4259,10 +4263,11 @@ function App() {
                     window.__EARLY_FETCH_CACHE__ = null;
                     window.__INITIAL_DATA_PROMISE__ = null;
                     setStaleListDetail('');
-                    await Promise.all([
+                    const [listOk] = await Promise.all([
                       fetchSurveys(user, true, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag, true),
                       fetchSidebarData()
                     ]);
+                    return listOk !== false;
                   }}
                 />
               </Suspense>

@@ -60,6 +60,11 @@ const SurveyListView = ({
   const [brokenImages, setBrokenImages] = React.useState(new Set());
   const [isLoggingIn, setIsLoggingIn] = React.useState(false);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [refreshStatus, setRefreshStatus] = React.useState('idle'); // 'idle' | 'loading' | 'done' | 'error'
+  const refreshResetTimerRef = React.useRef(null);
+  React.useEffect(() => () => {
+    if (refreshResetTimerRef.current) clearTimeout(refreshResetTimerRef.current);
+  }, []);
   const [hoverPopup, setHoverPopup] = React.useState(null); // { survey, thumbSrc, catStyle, top, left }
   const hoverTimerRef = React.useRef(null);
   const closeTimerRef = React.useRef(null);
@@ -899,47 +904,66 @@ const SurveyListView = ({
 
         {/* 右側：更新ボタン ＆ レイアウト切替ボタン */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-          <button
-            type="button"
-            onClick={async () => {
-              if (isRefreshing) return;
-              setIsRefreshing(true);
-              try {
-                await Promise.all([
-                  onRefresh ? onRefresh() : null,
-                  isAdmin ? loadBotStatus() : null,
-                  new Promise(r => setTimeout(r, 300))
-                ]);
-              } finally {
-                setIsRefreshing(false);
-              }
-            }}
-            title="最新に更新するらび！"
-            style={{
-              background: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              borderRadius: '8px',
-              padding: '4px 6px',
-              fontSize: '0.72rem',
-              fontWeight: '700',
-              color: '#475569',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '2px',
-              transition: 'all 0.2s ease',
-              height: '30px',
-              boxSizing: 'border-box'
-            }}
-          >
-            <span style={{
-              display: 'inline-block',
-              transition: 'transform 0.6s ease',
-              transform: isRefreshing ? 'rotate(360deg)' : 'none',
-              fontSize: '0.85rem'
-            }}>🔄</span>
-            <span className="refresh-btn-text" style={{ fontSize: '0.68rem' }}>更新</span>
-          </button>
+          {(() => {
+            const refreshView = {
+              idle: { icon: '🔄', text: '更新', bg: '#f8fafc', border: '#e2e8f0', color: '#475569' },
+              loading: { icon: '🔄', text: '更新中…', bg: '#eff6ff', border: '#93c5fd', color: '#1d4ed8' },
+              done: { icon: '✅', text: '最新', bg: '#ecfdf5', border: '#86efac', color: '#15803d' },
+              error: { icon: '⚠️', text: '失敗', bg: '#fffbeb', border: '#fde68a', color: '#b45309' }
+            }[refreshStatus] || { icon: '🔄', text: '更新', bg: '#f8fafc', border: '#e2e8f0', color: '#475569' };
+            return (
+              <button
+                type="button"
+                onClick={async () => {
+                  if (isRefreshing) return;
+                  if (refreshResetTimerRef.current) {
+                    clearTimeout(refreshResetTimerRef.current);
+                    refreshResetTimerRef.current = null;
+                  }
+                  setIsRefreshing(true);
+                  setRefreshStatus('loading');
+                  try {
+                    const [res] = await Promise.all([
+                      onRefresh ? onRefresh() : true,
+                      isAdmin ? loadBotStatus() : null,
+                      new Promise(r => setTimeout(r, 450))
+                    ]);
+                    setRefreshStatus(res === false ? 'error' : 'done');
+                  } catch {
+                    setRefreshStatus('error');
+                  } finally {
+                    setIsRefreshing(false);
+                    refreshResetTimerRef.current = setTimeout(() => setRefreshStatus('idle'), 2200);
+                  }
+                }}
+                disabled={isRefreshing}
+                title="最新に更新するらび！"
+                style={{
+                  background: refreshView.bg,
+                  border: `1px solid ${refreshView.border}`,
+                  borderRadius: '8px',
+                  padding: '4px 8px',
+                  fontSize: '0.72rem',
+                  fontWeight: '700',
+                  color: refreshView.color,
+                  cursor: isRefreshing ? 'wait' : 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px',
+                  transition: 'all 0.2s ease',
+                  height: '30px',
+                  boxSizing: 'border-box',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                <span
+                  className={refreshStatus === 'loading' ? 'refresh-icon-spin' : ''}
+                  style={{ display: 'inline-block', fontSize: '0.85rem' }}
+                >{refreshView.icon}</span>
+                <span className="refresh-btn-text" style={{ fontSize: '0.68rem' }}>{refreshView.text}</span>
+              </button>
+            );
+          })()}
 
           <div className="layout-switcher" style={{ flexShrink: 0 }}>
             <button

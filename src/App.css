@@ -4220,6 +4220,15 @@ button:active,
   }
 }
 
+@keyframes refreshSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.refresh-icon-spin {
+  animation: refreshSpin 0.8s linear infinite;
+}
+
 /* 📱 スマホ時のバッジ微調整（1行にぴったり収める） */
 @media (max-width: 600px) {
   .list-item-meta-upper.survey-item-meta-row {
