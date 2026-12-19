@@ -3274,28 +3274,7 @@ function App() {
     }
   }, [user?.id]);
 
-  // 📡 リアルタイム監視（初期表示の一覧通信を邪魔しないよう1.5秒遅らせて開始、タブや検索ワードが変わるたびに再接続せず1本で維持）
-  useEffect(() => {
-    let cancelled = false;
-    let ch = null;
-
-    const timer = setTimeout(() => {
-      if (cancelled) return;
-      ch = supabase.channel('global-changes')
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'surveys' }, () => {
-          const st = latestFilterStateRef.current;
-          fetchSurveys(st.user, true, st.currentPage, st.filterCategory, st.debouncedSearchQuery, st.activeTab, st.sortMode, st.popularMode, st.filterTag);
-          fetchSidebarData();
-        })
-        .subscribe();
-    }, 1500);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      if (ch) supabase.removeChannel(ch);
-    };
-  }, []);
+  // 🛡️ Supabase Disk IO 節約のため、トップページ常時の postgres_changes 監視は廃止（初回・更新ボタン・タブ復帰時に最新取得）
 
 
   // 📡 サイドバー用の派生データ（※以前はここで計算していたが、グローバル取得に移行したためお役御免らび！）

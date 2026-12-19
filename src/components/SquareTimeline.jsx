@@ -123,24 +123,30 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
   const fetchPostsRef = useRef(null);
   const hasFetchedRef = useRef(false);
 
-  // 🔔 広場タブが開かれたら未読数をリセット、閉じている間は新着メッセージ数をカウントして親へ通知
+  // 🔔 広場タブが開かれたら未読数をリセットして最新を取得し、開いている間だけ60秒おきにゆるやかに更新（常時Realtime監視を廃止してSupabase Disk IOを節約）
   useEffect(() => {
     isActiveRef.current = isActive;
-    if (isActive) {
-      if (unreadRef.current !== 0) {
-        unreadRef.current = 0;
-        if (onUnreadChange) onUnreadChange(0);
-      }
-      if (!hasFetchedRef.current && fetchPostsRef.current) {
-        fetchPostsRef.current();
-      }
+    if (!isActive) return;
+
+    if (unreadRef.current !== 0) {
+      unreadRef.current = 0;
+      if (onUnreadChange) onUnreadChange(0);
     }
+    if (fetchPostsRef.current) {
+      fetchPostsRef.current();
+    }
+    const pollTimer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        if (fetchPostsRef.current) fetchPostsRef.current();
+      }
+    }, 60000);
+    return () => clearInterval(pollTimer);
   }, [isActive]);
+
   // 🔄 初回データ取得（記事一覧を優先するため1.5秒遅らせ、キャッシュがあれば0秒表示＆失敗時自動リトライ）
   useEffect(() => {
     let cancelled = false;
     let retryTimer = null;
-    let channel = null;
 
     const fetchPosts = async () => {
       if (cancelled) return;
@@ -178,35 +184,6 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
     const initTimer = setTimeout(() => {
       if (cancelled) return;
       if (!hasFetchedRef.current) fetchPosts();
-
-      // ⚡ Supabase Realtime 購読 - 誰かが投稿したら即座に全員の画面に届く！
-      channel = supabase
-        .channel('timeline_posts_realtime')
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'timeline_posts' },
-          (payload) => {
-            // 🛡️ ゲーム実況・ボスのログはチャットタイムラインに混ぜない
-            if (payload.new?.name && payload.new.name.includes('実況')) return;
-            setPosts(prev => {
-              if (prev.some(p => p.id === payload.new?.id)) return prev;
-              // 🔔 タブが閉じている間に届いた新着メッセージ数を数える
-              if (!isActiveRef.current) {
-                unreadRef.current += 1;
-                if (onUnreadChange) onUnreadChange(unreadRef.current);
-              }
-              return [payload.new, ...prev.slice(0, 29)];
-            });
-          }
-        )
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'timeline_posts' },
-          (payload) => {
-            setPosts(prev => prev.map(p => p.id === payload.new.id ? payload.new : p));
-          }
-        )
-        .subscribe();
     }, 1500);
 
     return () => {
@@ -215,7 +192,6 @@ const SquareTimeline = ({ isActive = true, onUnreadChange, navigateTo }) => {
       if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener('online', fetchPosts);
       document.removeEventListener('visibilitychange', handleWakeOrOnline);
-      if (channel) supabase.removeChannel(channel);
     };
   }, []);
 
