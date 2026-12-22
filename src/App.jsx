@@ -2292,8 +2292,20 @@ function App() {
         console.warn("⚠️ fetchSurveys: Safety timeout triggered (20s). Forcing isLoading=false.");
         setIsLoading(false);
         if (surveysCountRef.current === 0) {
-          setListLoadError(true);
-          setListLoadErrorDetail(formatDiag('to=20s'));
+          let backup = [];
+          if (isDefaultTopView) {
+            try {
+              const parsed = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
+              if (Array.isArray(parsed) && parsed.length > 0) backup = parsed;
+            } catch {}
+          }
+          if (backup.length > 0) {
+            setSurveys(backup);
+            setStaleListDetail(formatDiag('to=20s'));
+          } else {
+            setListLoadError(true);
+            setListLoadErrorDetail(formatDiag('to=20s'));
+          }
         } else {
           setStaleListDetail(formatDiag('to=20s'));
         }

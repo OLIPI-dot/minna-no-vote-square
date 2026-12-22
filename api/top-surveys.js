@@ -87,7 +87,7 @@ export default async function handler(req, res) {
     if (isFresh) {
       res.setHeader('Cache-Control', 'no-store');
     } else {
-      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=60, stale-while-revalidate=300');
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=60, stale-while-revalidate=3600');
     }
     return res.status(200).json({
       surveys: topSurveys,
