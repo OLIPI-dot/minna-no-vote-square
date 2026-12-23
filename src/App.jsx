@@ -188,6 +188,18 @@ function App() {
       return null;
     }
   };
+  const readFreshCachedSurveys = (maxAgeMs) => {
+    try {
+      if (typeof window === 'undefined') return [];
+      const cachedTs = Number(localStorage.getItem('min_ake_cached_surveys_ts_v1') || 0);
+      if (!cachedTs || Date.now() - cachedTs > maxAgeMs) return [];
+      const cached = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
+      const now = new Date();
+      return Array.isArray(cached) ? cached.filter(s => s && (!s.deadline || new Date(s.deadline) > now)) : [];
+    } catch {
+      return [];
+    }
+  };
   const getInitialCachedTopSurveys = () => {
     try {
       if (typeof window === 'undefined') return [];
@@ -195,11 +207,7 @@ function App() {
       const isNonDefaultUrl = params.has('id') || params.has('s') || params.has('tab') || params.has('c') || params.has('t') || params.has('page') || window.location.pathname.startsWith('/s/');
       if (isNonDefaultUrl) return [];
       // 🕒 古すぎるキャッシュ（15分超）は最新記事に見えなくなるため先出ししない
-      const cachedTs = Number(localStorage.getItem('min_ake_cached_surveys_ts_v1') || 0);
-      if (!cachedTs || Date.now() - cachedTs > 15 * 60 * 1000) return [];
-      const cached = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
-      const now = new Date();
-      return Array.isArray(cached) ? cached.filter(s => s && (!s.deadline || new Date(s.deadline) > now)) : [];
+      return readFreshCachedSurveys(15 * 60 * 1000);
     } catch {
       return [];
     }
@@ -290,7 +298,11 @@ function App() {
     return result;
   }, [user]);
   const [totalOfficialCount, setTotalOfficialCount] = useState(() => {
-    try { return Number(localStorage.getItem('min_ake_cached_official_count_v1')) || 0; } catch { return 0; }
+    try {
+      const cachedTs = Number(localStorage.getItem('min_ake_cached_surveys_ts_v1') || 0);
+      if (!cachedTs || Date.now() - cachedTs > 24 * 60 * 60 * 1000) return 0;
+      return Number(localStorage.getItem('min_ake_cached_official_count_v1')) || 0;
+    } catch { return 0; }
   }); // 📊 公式の総件数
   const [totalUserCount, setTotalUserCount] = useState(0); // 📊 ユーザー投稿の総件数
   const [totalMineCount, setTotalMineCount] = useState(0); // 📊 マイアンケートの総件数
@@ -2265,7 +2277,7 @@ function App() {
       setStaleListDetail('');
     }
     const diag = [
-      'v=1217b',
+      'v=1223a',
       'url=' + (typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : ''),
       'mode=' + sort + '/' + currentTab + '/p' + page,
       'dt=' + new Date().toISOString().slice(0, 10),
@@ -2292,13 +2304,7 @@ function App() {
         console.warn("⚠️ fetchSurveys: Safety timeout triggered (20s). Forcing isLoading=false.");
         setIsLoading(false);
         if (surveysCountRef.current === 0) {
-          let backup = [];
-          if (isDefaultTopView) {
-            try {
-              const parsed = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
-              if (Array.isArray(parsed) && parsed.length > 0) backup = parsed;
-            } catch {}
-          }
+          const backup = isDefaultTopView ? readFreshCachedSurveys(24 * 60 * 60 * 1000) : [];
           if (backup.length > 0) {
             setSurveys(backup);
             setStaleListDetail(formatDiag('to=20s'));
@@ -2773,13 +2779,9 @@ function App() {
           );
         };
         const getCachedBackup = (applyFilter) => {
-          try {
-            const cached = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
-            if (!Array.isArray(cached) || cached.length === 0) return [];
-            return applyFilter ? filterByQuery(cached) : cached;
-          } catch {
-            return [];
-          }
+          const cached = readFreshCachedSurveys(24 * 60 * 60 * 1000);
+          if (cached.length === 0) return [];
+          return applyFilter ? filterByQuery(cached) : cached;
         };
 
         if (sError) {
@@ -2812,11 +2814,7 @@ function App() {
       }
     } catch (err) {
       console.error("❌ fetchSurveys CRASHED:", err);
-      let cachedBackup = [];
-      try {
-        const parsed = JSON.parse(localStorage.getItem('min_ake_cached_surveys_v1') || '[]');
-        if (Array.isArray(parsed)) cachedBackup = parsed;
-      } catch {}
+      const cachedBackup = readFreshCachedSurveys(24 * 60 * 60 * 1000);
       setSurveys(prev => {
         if (prev && prev.length > 0) return prev;
         if (cachedBackup.length > 0) return cachedBackup;
