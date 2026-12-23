@@ -4,11 +4,25 @@
   <subtitle>みんなの本音が集まる広場。最新のトレンドやニュースについてアンケート実施中！</subtitle>
   <link href="https://www.minna-no-vote-square.com/atom.xml" rel="self"/>
   <link href="https://www.minna-no-vote-square.com/"/>
-  <updated>2026-12-23T12:52:43.037Z</updated>
+  <updated>2026-12-23T21:48:34.627Z</updated>
   <id>https://www.minna-no-vote-square.com/</id>
   <author>
     <name>守護霊らび</name>
   </author>
+  <entry>
+    <title>「大神」20周年、長野県阿智村で「星降る夜の筆しらべ AR」を1/23から開催 十三の筆神と記念撮影</title>
+    <link href="https://www.minna-no-vote-square.com/s/24494"/>
+    <id>https://www.minna-no-vote-square.com/s/24494</id>
+    <updated>2026-12-23T21:46:28.998Z</updated>
+    <summary>名作アクション『大神（オオカミ）』の20周年を記念し長野県阿智村の「昼神温泉」とのコラボが決定。2027年1月23日よりAR体験やスタンプラリーなど企画が満載です。 「天空の楽園ナイトツアー」会場では『大神』の筆しらべをモチーフに十三の筆神様と出会える「星降る夜の筆しらべ AR」を実施。標高1400mの満天の星空とともに体験できます。 『大神』20周年を記念した阿智村・昼神温泉とのコラボはファン必...</summary>
+  </entry>
+  <entry>
+    <title>カバー、個人情報延べ784件に漏えいの可能性 Notionの委託先が不正アクセス被害</title>
+    <link href="https://www.minna-no-vote-square.com/s/24493"/>
+    <id>https://www.minna-no-vote-square.com/s/24493</id>
+    <updated>2026-12-23T21:45:53.549Z</updated>
+    <summary>カバー社が業務で使用したNotion AI（ノーション エーアイ：文章生成等を補助するAI機能）の関連環境から個人情報延べ784件が外部漏えいした可能性が発表されました。 漏えい可能性のある情報は取引先や関係者、顧客の氏名やメールアドレス等です。現時点でカバーのサービスへの不正アクセスや二次被害は報告されていないとのことです。 ホロライブ運営のカバーでNotion AI経由の個人情報漏えい可能性が...</summary>
+  </entry>
   <entry>
     <title>博衣こより主演・監修「コヨリニウム」完全生産限定版、アニメイト特典に録りおろしドラマボイスなど3点</title>
     <link href="https://www.minna-no-vote-square.com/s/24492"/>
@@ -344,19 +358,5 @@
     <id>https://www.minna-no-vote-square.com/s/24445</id>
     <updated>2026-12-16T07:48:39.601Z</updated>
     <summary>赤ブーブー通信社は「DOZEN ROSE FES 2026（ダースローズフェスニセンニジュウロク）」における自主警備体制強化を発表しました。入場時の手荷物確認や警備員の増員で安全確保を図ります。 直前の東京ビッグサイトで発生した「COMITIA158」での刃物による自傷行為騒動を受け、同人誌即売会全体の安全面への懸念が高まったことから、迅速な安全対策が実施される運びとなりました。 DOZEN RO...</summary>
-  </entry>
-  <entry>
-    <title>VTuber・星街すいせい、NHK番組「彗星大衝突 “地球最期の日”は来るのか」に特別出演 特設サイトで展開のARGにも登場【コメントあり】</title>
-    <link href="https://www.minna-no-vote-square.com/s/24444"/>
-    <id>https://www.minna-no-vote-square.com/s/24444</id>
-    <updated>2026-12-16T07:47:09.297Z</updated>
-    <summary>NHKは2027年1月より大型科学シリーズ「彗星大衝突 “地球最期の日”は来るのか」を放送する。リアルタイム感のある番組展開と平行世界を描くARG（代替現実ゲーム：エーアールジー）を同時に展開する。 番組は全5回で、第1回と最終回はタモリと山中伸弥の冠番組の特別編として放送。バーチャルアイドルの星街すいせいが特別出演するほか、番組連動のARGでも並行世界のキャラクターとして登場予定だ。 NHKの大...</summary>
-  </entry>
-  <entry>
-    <title>看護学生のハラスメント相談を支援 コノラボ、AI動物をARで自室に呼べる「コノワケア」を開発中</title>
-    <link href="https://www.minna-no-vote-square.com/s/24443"/>
-    <id>https://www.minna-no-vote-square.com/s/24443</id>
-    <updated>2026-12-16T07:46:45.629Z</updated>
-    <summary>株式会社コノラボが、看護学生向け相談アプリ「コノワケア（このわけあ）」を開発中。ハラスメント相談に加え、AIアニマル機能などを備えて学生のメンタルヘルスを支えます。 専門家承認の資料のみを根拠にする特許出願中のAIチャットを搭載。ハラスメントマーカー機能で発言の懸念箇所も可視化し、客観的で信頼性の高い情報を提供します。 「コノワケア」は、実習などで悩みを抱えやすい看護学生にとって素晴らしいサポート...</summary>
   </entry>
 </feed>
