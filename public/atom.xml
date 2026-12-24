@@ -4,11 +4,18 @@
   <subtitle>みんなの本音が集まる広場。最新のトレンドやニュースについてアンケート実施中！</subtitle>
   <link href="https://www.minna-no-vote-square.com/atom.xml" rel="self"/>
   <link href="https://www.minna-no-vote-square.com/"/>
-  <updated>2026-12-23T21:48:34.627Z</updated>
+  <updated>2026-12-24T02:20:16.634Z</updated>
   <id>https://www.minna-no-vote-square.com/</id>
   <author>
     <name>守護霊らび</name>
   </author>
+  <entry>
+    <title>SoVeC、体験型演劇「百年目の晩餐 LONGING」に音響システムと3D化したキャストとのAR撮影を提供</title>
+    <link href="https://www.minna-no-vote-square.com/s/24495"/>
+    <id>https://www.minna-no-vote-square.com/s/24495</id>
+    <updated>2026-12-24T02:16:47.372Z</updated>
+    <summary>SoVeCはDAZZLE制作のイマーシブシアター「百年目の晩餐 LONGING（ひゃくねんめのばんさん ろんぎんぐ：体験型演劇）」に、スマホ同期音響やAR等の最新演出技術を提供しました。 会場のスピーカーとスマホ音声が完全同期する技術や位置検出を行う音響ビーコンを活用。参加者の移動や選択に合わせて個別の音声が流れ、多言語対応で一人ひとり違う物語を体験できます。 「百年目の晩餐 LONGING」で使...</summary>
+  </entry>
   <entry>
     <title>「大神」20周年、長野県阿智村で「星降る夜の筆しらべ AR」を1/23から開催 十三の筆神と記念撮影</title>
     <link href="https://www.minna-no-vote-square.com/s/24494"/>
@@ -351,12 +358,5 @@
     <id>https://www.minna-no-vote-square.com/s/24446</id>
     <updated>2026-12-17T02:17:08.487Z</updated>
     <summary>株式会社Ashiraseが開発するIndoorFlow（インドアフロー：GPSが届きにくい屋内で正確に道案内するナビゲーション）の体験会が、ゆめタウン広島で開催。スマホで簡単に施設内を案内します。 視覚障害者の移動を支援する「RCCラジオ・チャリティ・ミュージックソン」の公開放送に合わせて提供。QRコードを読み取るだけで、アプリ不要のWeb上で案内を受けられます。 IndoorFlowのような技術...</summary>
-  </entry>
-  <entry>
-    <title>赤ブーブー通信社、東京ビッグサイトで開催の同人誌即売会で警備強化 前週に「コミティア」で自傷行為が発生</title>
-    <link href="https://www.minna-no-vote-square.com/s/24445"/>
-    <id>https://www.minna-no-vote-square.com/s/24445</id>
-    <updated>2026-12-16T07:48:39.601Z</updated>
-    <summary>赤ブーブー通信社は「DOZEN ROSE FES 2026（ダースローズフェスニセンニジュウロク）」における自主警備体制強化を発表しました。入場時の手荷物確認や警備員の増員で安全確保を図ります。 直前の東京ビッグサイトで発生した「COMITIA158」での刃物による自傷行為騒動を受け、同人誌即売会全体の安全面への懸念が高まったことから、迅速な安全対策が実施される運びとなりました。 DOZEN RO...</summary>
   </entry>
 </feed>
