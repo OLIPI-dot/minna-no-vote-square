@@ -2,7 +2,41 @@ import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY;
-const supabase = createClient(supabaseUrl, supabaseAnonKey);
+const supabase = (supabaseUrl && supabaseAnonKey) ? createClient(supabaseUrl, supabaseAnonKey) : null;
+
+function withTimeout(promise, ms, fallbackValue) {
+  let timerId;
+  const timeoutPromise = new Promise((resolve) => {
+    timerId = setTimeout(() => resolve(fallbackValue), ms);
+  });
+  return Promise.race([
+    Promise.resolve(promise).catch((err) => ({ data: null, error: err })),
+    timeoutPromise
+  ]).finally(() => {
+    clearTimeout(timerId);
+  });
+}
+
+async function fetchSpaHtml(baseUrl) {
+  const controller = new AbortController();
+  const timerId = setTimeout(() => controller.abort(), 3500);
+  try {
+    const htmlRes = await fetch(`${baseUrl}/index.html`, { signal: controller.signal });
+    if (!htmlRes.ok) return null;
+    return await htmlRes.text();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timerId);
+  }
+}
+
+function sendSpaFallback(res, html, reason) {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-OG-Fallback', reason);
+  return res.status(200).send(html);
+}
 
 function escapeHtml(unsafe) {
   if (!unsafe) return '';
@@ -137,51 +171,101 @@ export default async function handler(req, res) {
   const host = req.headers['x-forwarded-host'] || req.headers.host;
   const baseUrl = `${protocol}://${host}`;
   const CANONICAL_BASE_URL = 'https://www.minna-no-vote-square.com';
+  let cachedSpaHtml = null;
 
   try {
+    const htmlPromise = fetchSpaHtml(baseUrl);
+
     if (!surveyId) {
-      const htmlRes = await fetch(`${baseUrl}/index.html`);
-      const html = await htmlRes.text();
+      const html = await htmlPromise;
+      if (!html) return res.redirect(302, '/');
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=600, stale-while-revalidate=3600');
       return res.status(200).send(html);
     }
 
-    // 1. 静的 index.html と Supabase の初期データを並列取得（キャッシュミス時の待ち時間を短縮）
-    const [
-      htmlRes,
-      { data: survey, error },
-      { data: options },
-      { data: comments },
-      { data: recentSurveys }
-    ] = await Promise.all([
-      fetch(`${baseUrl}/index.html`),
-      supabase.from('surveys').select('*').eq('id', surveyId).maybeSingle(),
-      supabase.from('options').select('id, name, votes').eq('survey_id', surveyId).order('id', { ascending: true }),
-      supabase.from('comments').select('user_name, content, created_at').eq('survey_id', surveyId).order('created_at', { ascending: true }).limit(10),
-      supabase.from('surveys').select('id, title, category').eq('visibility', 'public').neq('id', surveyId).order('created_at', { ascending: false }).limit(10)
-    ]);
-    let html = await htmlRes.text();
+    if (!supabase) {
+      const html = await htmlPromise;
+      if (html) return sendSpaFallback(res, html, 'no-db-config');
+      return res.redirect(302, '/');
+    }
 
-    if (error || !survey) {
+    // 1. 静的 index.html と Supabase の初期データをタイムアウト付きで並列取得（混み合い時の504/誤404を防止）
+    const [
+      htmlLoaded,
+      surveyRes,
+      optionsRes,
+      commentsRes,
+      recentRes
+    ] = await Promise.all([
+      htmlPromise,
+      withTimeout(
+        supabase.from('surveys').select('*').eq('id', surveyId).maybeSingle(),
+        4500,
+        { data: null, error: { code: 'TIMEOUT', message: 'survey query timeout' }, timedOut: true }
+      ),
+      withTimeout(
+        supabase.from('options').select('id, name, votes').eq('survey_id', surveyId).order('id', { ascending: true }),
+        4500,
+        { data: [], error: { code: 'TIMEOUT', message: 'options query timeout' }, timedOut: true }
+      ),
+      withTimeout(
+        supabase.from('comments').select('user_name, content, created_at').eq('survey_id', surveyId).order('created_at', { ascending: true }).limit(10),
+        2500,
+        { data: [], error: null, timedOut: true }
+      ),
+      withTimeout(
+        supabase.from('surveys').select('id, title, category').eq('visibility', 'public').neq('id', surveyId).order('created_at', { ascending: false }).limit(10),
+        2500,
+        { data: [], error: null, timedOut: true }
+      )
+    ]);
+
+    cachedSpaHtml = htmlLoaded;
+    let html = htmlLoaded || await fetchSpaHtml(baseUrl);
+    if (!html) {
+      return res.redirect(302, '/');
+    }
+    cachedSpaHtml = html;
+
+    const survey = surveyRes?.data || null;
+    const error = surveyRes?.error || null;
+    const options = Array.isArray(optionsRes?.data) ? optionsRes.data : [];
+    const comments = Array.isArray(commentsRes?.data) ? commentsRes.data : [];
+    const recentSurveys = Array.isArray(recentRes?.data) ? recentRes.data : [];
+
+    // 記事が本当に存在しない場合（正常応答で0件、または不正なID形式 22P02）のみ 404 を返す
+    if ((!error && !survey) || error?.code === '22P02') {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=600, stale-while-revalidate=3600');
       return res.status(404).send(html);
     }
 
-    // 同じカテゴリの関連アンケートも最大8件取得して内部リンク網を構築
+    // 一時的なDBエラーやタイムアウト時は 404・504・トップ戻りにはせず、キャッシュ無効で通常SPAを返す
+    if (error || !survey) {
+      console.warn('OGP Survey Fallback (transient DB error/timeout):', error?.code || error?.message || error);
+      return sendSpaFallback(res, html, surveyRes?.timedOut ? 'survey-timeout' : 'survey-error');
+    }
+
+    // 同じカテゴリの関連アンケートも最大8件取得して内部リンク網を構築（最大1.5秒で見切り）
     let categorySurveys = [];
+    let categoryTimedOut = false;
     if (survey.category) {
-      const { data: catData } = await supabase
-        .from('surveys')
-        .select('id, title, category')
-        .eq('visibility', 'public')
-        .eq('category', survey.category)
-        .neq('id', surveyId)
-        .order('created_at', { ascending: false })
-        .limit(8);
-      if (Array.isArray(catData)) {
-        categorySurveys = catData;
+      const catRes = await withTimeout(
+        supabase
+          .from('surveys')
+          .select('id, title, category')
+          .eq('visibility', 'public')
+          .eq('category', survey.category)
+          .neq('id', surveyId)
+          .order('created_at', { ascending: false })
+          .limit(8),
+        1500,
+        { data: [], error: null, timedOut: true }
+      );
+      if (catRes?.timedOut) categoryTimedOut = true;
+      if (Array.isArray(catRes?.data)) {
+        categorySurveys = catRes.data;
       }
     }
 
@@ -410,11 +494,22 @@ export default async function handler(req, res) {
 
     // 5. 書き換えた HTML を返す（Vercel Edge 側で30分間キャッシュし、DB負荷と待ち時間を大幅削減）
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=1800, stale-while-revalidate=86400');
+    if (optionsRes?.error || optionsRes?.timedOut) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-OG-Fallback', 'partial-options');
+    } else if (commentsRes?.timedOut || recentRes?.timedOut || categoryTimedOut) {
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=1800, stale-while-revalidate=86400');
+    }
     res.status(200).send(html);
 
   } catch (err) {
     console.error('OGP Injection Error:', err);
+    const fallbackHtml = cachedSpaHtml || await fetchSpaHtml(baseUrl);
+    if (fallbackHtml) {
+      return sendSpaFallback(res, fallbackHtml, 'handler-error');
+    }
     res.redirect(302, '/');
   }
 }
