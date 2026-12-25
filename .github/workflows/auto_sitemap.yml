@@ -27,17 +27,19 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Generate Sitemap 🗺️
-        run: node scripts/generate_sitemap.cjs
+      - name: Generate Sitemap & Static Top Snapshot 🗺️
+        run: |
+          node scripts/generate_sitemap.cjs
+          node scripts/generate_top_snapshot.cjs
 
       - name: Commit and Push if changed 🚀
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add public/sitemap.xml
+          git add public/sitemap.xml public/top-snapshot.json
           if ! git diff --cached --exit-code; then
-            git commit -m "chore: automated sitemap update 🐰🤖"
+            git commit -m "chore: automated sitemap and snapshot update 🐰🤖"
             git push
           else
-            echo "No changes in sitemap. Skip push."
+            echo "No changes in sitemap or snapshot. Skip push."
           fi

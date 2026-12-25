@@ -86,12 +86,36 @@
           });
       }
 
+      function fetchStaticSnapshot() {
+        return fetchWithTimeout('/top-snapshot.json', {}, 4500, 'no-store')
+          .then(function(r) {
+            if (!r.ok) {
+              logDiag('sta:' + r.status);
+              return null;
+            }
+            return r.json().then(function(d) {
+              var n = (d && Array.isArray(d.surveys)) ? d.surveys.length : 'nojson';
+              logDiag('sta:' + r.status + '(' + n + ')');
+              return (d && Array.isArray(d.surveys) && d.surveys.length > 0) ? d : null;
+            }, function(pe) {
+              logDiag('sta:JSON(' + (pe && pe.message ? pe.message : 'err') + ')');
+              return null;
+            });
+          })
+          .catch(function(err) {
+            logDiag('sta:ERR(' + (err && (err.name || err.message) ? (err.name || err.message) : 'fail') + ')');
+            return null;
+          });
+      }
+
       function fetchHedgedTopData() {
         return new Promise(function(resolve) {
           var settled = false;
           var directStarted = false;
+          var staticStarted = false;
           var pending = 1;
           var hedgeTimer = null;
+          var staticTimer = null;
 
           function finish(payload) {
             if (settled) return;
@@ -100,19 +124,47 @@
               clearTimeout(hedgeTimer);
               hedgeTimer = null;
             }
+            if (staticTimer) {
+              clearTimeout(staticTimer);
+              staticTimer = null;
+            }
             resolve(payload);
+          }
+
+          function startStatic() {
+            if (settled || staticStarted) return;
+            staticStarted = true;
+            if (staticTimer) {
+              clearTimeout(staticTimer);
+              staticTimer = null;
+            }
+            pending += 1;
+            fetchStaticSnapshot().then(function(d) {
+              if (d) finish(d);
+              else onNull();
+            });
           }
 
           function onNull() {
             pending -= 1;
-            if (pending <= 0 && directStarted) {
-              finish(null);
+            if (pending <= 0) {
+              if (!directStarted) {
+                startDirect();
+              } else if (!staticStarted) {
+                startStatic();
+              } else {
+                finish(null);
+              }
             }
           }
 
           function startDirect() {
             if (settled || directStarted) return;
             directStarted = true;
+            if (hedgeTimer) {
+              clearTimeout(hedgeTimer);
+              hedgeTimer = null;
+            }
             pending += 1;
             fetchDirectWrapped().then(function(d) {
               if (d) finish(d);
@@ -121,15 +173,12 @@
           }
 
           hedgeTimer = setTimeout(startDirect, 1200);
+          staticTimer = setTimeout(startStatic, 2500);
 
           fetchTopSurveys().then(function(d) {
             if (d) {
               finish(d);
             } else {
-              if (hedgeTimer) {
-                clearTimeout(hedgeTimer);
-                hedgeTimer = null;
-              }
               if (!directStarted) {
                 startDirect();
               }

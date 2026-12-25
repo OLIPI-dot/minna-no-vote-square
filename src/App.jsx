@@ -2277,7 +2277,7 @@ function App() {
       setStaleListDetail('');
     }
     const diag = [
-      'v=1223a',
+      'v=1225a',
       'url=' + (typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : ''),
       'mode=' + sort + '/' + currentTab + '/p' + page,
       'dt=' + new Date().toISOString().slice(0, 10),
@@ -2593,6 +2593,27 @@ function App() {
 
       if (safetyTimeoutId) clearTimeout(safetyTimeoutId);
       if (myFetchId !== surveyFetchRequestIdRef.current) return;
+
+      // 🛡️ Supabaseが一時的に停止・寝起き中で全ルート失敗した場合でも、静的スナップショット(/top-snapshot.json)から即座に最新記事を復旧する
+      if (!sData && isDefaultTopView && isProdOrigin && !silent) {
+        const staCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const staTimer = staCtrl ? setTimeout(() => staCtrl.abort(), 4000) : null;
+        try {
+          const staOpts = { cache: 'no-store' };
+          if (staCtrl) staOpts.signal = staCtrl.signal;
+          const staRes = await fetch('/top-snapshot.json', staOpts);
+          if (staRes.ok) {
+            const staJson = await staRes.json();
+            if (applyEdgePayload(staJson)) {
+              sError = null;
+              window.__EARLY_FETCH_CACHE__ = { data: staJson, ts: Date.now() };
+              diag.push('sta=ok');
+            }
+          }
+        } catch {} finally {
+          if (staTimer) clearTimeout(staTimer);
+        }
+      }
 
       if (sError) {
         console.error("❌ fetchSurveys: PUBLIC FETCH ERROR:", sError);
