@@ -2277,7 +2277,7 @@ function App() {
       setStaleListDetail('');
     }
     const diag = [
-      'v=1225a',
+      'v=1226a',
       'url=' + (typeof window !== 'undefined' ? (window.location.pathname + window.location.search) : ''),
       'mode=' + sort + '/' + currentTab + '/p' + page,
       'dt=' + new Date().toISOString().slice(0, 10),
@@ -2418,33 +2418,51 @@ function App() {
         window.__INITIAL_DATA_PROMISE__ = null;
       }
 
-      // 🌐 再読み込みボタン押下時や手動🔄更新時は、ヘッダー不要の同一オリジン窓口(/api/top-surveys)から取得（silent時はfresh=1でDB直結）
+      // 🌐 再読み込みボタン押下時や手動🔄更新時は、同一オリジン窓口(/api/top-surveys)＋静的予備(/top-snapshot.json)を多段フォールバック
       const isProdOrigin = typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname);
       const earlyTopFailed = !silent && typeof window !== 'undefined' && Array.isArray(window.__EARLY_FETCH_DIAG__) && window.__EARLY_FETCH_DIAG__.some(s => String(s).startsWith('top:ERR'));
-      if (isDefaultTopView && !sData && isProdOrigin && !earlyTopFailed) {
-        const edgeUrl = silent ? ('/api/top-surveys?fresh=1&_t=' + Date.now()) : '/api/top-surveys';
-        const edgeCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const edgeTimer = edgeCtrl ? setTimeout(() => edgeCtrl.abort(), silent ? 6500 : 8000) : null;
+      const fetchSnapshotEndpoint = async (url, timeoutMs, tagPrefix) => {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
         try {
-          const edgeOpts = { cache: 'no-store' };
-          if (edgeCtrl) edgeOpts.signal = edgeCtrl.signal;
-          const edgeRes = await fetch(edgeUrl, edgeOpts);
-          if (edgeRes.ok) {
-            const edgeJson = await edgeRes.json();
-            if (applyEdgePayload(edgeJson)) {
-              window.__EARLY_FETCH_CACHE__ = { data: edgeJson, ts: Date.now() };
-              diag.push(silent ? 'fresh=ok' : 'edge=ok');
-            } else {
-              diag.push(silent ? 'fresh=empty' : 'edge=empty');
+          const opts = { cache: 'no-store' };
+          if (ctrl) opts.signal = ctrl.signal;
+          const res = await fetch(url, opts);
+          if (res.ok) {
+            const json = await res.json();
+            if (myFetchId !== surveyFetchRequestIdRef.current) return false;
+            if (applyEdgePayload(json)) {
+              window.__EARLY_FETCH_CACHE__ = { data: json, ts: Date.now() };
+              diag.push(tagPrefix + '=ok');
+              return true;
             }
+            diag.push(tagPrefix + '=empty');
           } else {
-            diag.push((silent ? 'fresh=http:' : 'edge=http:') + edgeRes.status);
+            diag.push(tagPrefix + '=http:' + res.status);
           }
         } catch (e) {
-          diag.push((silent ? 'fresh=err(' : 'edge=err(') + (e?.name || e?.message || 'fail') + ')');
-          console.warn("Edge snapshot fallback failed, using direct query:", e);
+          diag.push(tagPrefix + '=err(' + (e?.name || e?.message || 'fail') + ')');
+          console.warn(`Snapshot endpoint (${tagPrefix}) failed:`, e);
         } finally {
-          if (edgeTimer) clearTimeout(edgeTimer);
+          if (timer) clearTimeout(timer);
+        }
+        return false;
+      };
+
+      if (isDefaultTopView && !sData && isProdOrigin) {
+        if (silent) {
+          // 1) まずはDB直結(?fresh=1)を最大5秒試す
+          await fetchSnapshotEndpoint('/api/top-surveys?fresh=1&_t=' + Date.now(), 5000, 'fresh');
+          // 2) DBが混み合っていれば、0.2秒で返るEdgeキャッシュ(/api/top-surveys)へ即フォールバック
+          if (!sData) {
+            await fetchSnapshotEndpoint('/api/top-surveys', 2500, 'edge');
+          }
+          // 3) Edgeキャッシュも無ければ静的スナップショット(/top-snapshot.json)から即復旧
+          if (!sData) {
+            await fetchSnapshotEndpoint('/top-snapshot.json', 3500, 'sta');
+          }
+        } else if (!earlyTopFailed) {
+          await fetchSnapshotEndpoint('/api/top-surveys', 6500, 'edge');
         }
       }
       const targetUser = currentUser || user;
@@ -2595,23 +2613,10 @@ function App() {
       if (myFetchId !== surveyFetchRequestIdRef.current) return;
 
       // 🛡️ Supabaseが一時的に停止・寝起き中で全ルート失敗した場合でも、静的スナップショット(/top-snapshot.json)から即座に最新記事を復旧する
-      if (!sData && isDefaultTopView && isProdOrigin && !silent) {
-        const staCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const staTimer = staCtrl ? setTimeout(() => staCtrl.abort(), 4000) : null;
-        try {
-          const staOpts = { cache: 'no-store' };
-          if (staCtrl) staOpts.signal = staCtrl.signal;
-          const staRes = await fetch('/top-snapshot.json', staOpts);
-          if (staRes.ok) {
-            const staJson = await staRes.json();
-            if (applyEdgePayload(staJson)) {
-              sError = null;
-              window.__EARLY_FETCH_CACHE__ = { data: staJson, ts: Date.now() };
-              diag.push('sta=ok');
-            }
-          }
-        } catch {} finally {
-          if (staTimer) clearTimeout(staTimer);
+      if (!sData && isDefaultTopView && isProdOrigin) {
+        const staOk = await fetchSnapshotEndpoint('/top-snapshot.json', 4000, 'sta');
+        if (staOk) {
+          sError = null;
         }
       }
 
@@ -2620,6 +2625,9 @@ function App() {
         diag.push('sb=' + (sError?.code || '') + ':' + (sError?.message || String(sError)));
       }
       if (sData) {
+        setListLoadError(false);
+        setListLoadErrorDetail('');
+        setStaleListDetail('');
         console.log(`✅ fetchSurveys: Fetched ${sData.length} surveys for query "${query}". Total matching count: ${count}`);
         if (query && sData.length === 0) {
           console.warn("⚠️ fetchSurveys: Search returned 0 results for:", query);
@@ -2937,14 +2945,22 @@ function App() {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
         const st = latestFilterStateRef.current;
         const isStale = Date.now() - lastRefreshTs > 3 * 60 * 1000;
-        if (popularCountRef.current === 0 || isStale) {
-          fetchSidebarData();
-        }
+        const isDefaultTop = st.currentPage === 1 && (!st.filterCategory || st.filterCategory === 'すべて') && !st.debouncedSearchQuery && !st.filterTag && st.activeTab === 'official' && st.sortMode === 'latest';
         if (surveysCountRef.current === 0) {
-          fetchSurveys(st.user, false, st.currentPage, st.filterCategory, st.debouncedSearchQuery, st.activeTab, st.sortMode, st.popularMode, st.filterTag);
+          hydratedSidebarFromEdgeRef.current = false;
+          fetchSurveys(st.user, false, st.currentPage, st.filterCategory, st.debouncedSearchQuery, st.activeTab, st.sortMode, st.popularMode, st.filterTag)
+            .then(() => {
+              if (!isDefaultTop || !hydratedSidebarFromEdgeRef.current) fetchSidebarData();
+            });
         } else if (isStale) {
-          // 📱 スマホでアプリを開いたまま放置→戻ってきたときは、画面を消さずに裏で最新記事へ静かに更新
-          fetchSurveys(st.user, true, st.currentPage, st.filterCategory, st.debouncedSearchQuery, st.activeTab, st.sortMode, st.popularMode, st.filterTag);
+          // 📱 スマホ・PCでアプリを開いたまま放置→戻ってきたときは、画面を消さずに裏で最新記事へ静かに更新（重複DB通信を防ぐ）
+          hydratedSidebarFromEdgeRef.current = false;
+          fetchSurveys(st.user, true, st.currentPage, st.filterCategory, st.debouncedSearchQuery, st.activeTab, st.sortMode, st.popularMode, st.filterTag)
+            .then(() => {
+              if (!isDefaultTop || !hydratedSidebarFromEdgeRef.current) fetchSidebarData();
+            });
+        } else if (popularCountRef.current === 0) {
+          fetchSidebarData();
         }
         if (isStale) lastRefreshTs = Date.now();
       }
@@ -4269,19 +4285,23 @@ function App() {
                     setListLoadError(false);
                     setListLoadErrorDetail('');
                     setStaleListDetail('');
-                    await Promise.all([
-                      fetchSurveys(user, false, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag),
-                      fetchSidebarData()
-                    ]);
+                    const isDefaultTop = currentPage === 1 && (!filterCategory || filterCategory === 'すべて') && !debouncedSearchQuery && !filterTag && activeTab === 'official' && sortMode === 'latest';
+                    hydratedSidebarFromEdgeRef.current = false;
+                    await fetchSurveys(user, false, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag);
+                    if (!isDefaultTop || !hydratedSidebarFromEdgeRef.current) {
+                      fetchSidebarData();
+                    }
                   }}
                   onRefresh={async () => {
                     window.__EARLY_FETCH_CACHE__ = null;
                     window.__INITIAL_DATA_PROMISE__ = null;
                     setStaleListDetail('');
-                    const [listOk] = await Promise.all([
-                      fetchSurveys(user, true, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag, true),
-                      fetchSidebarData()
-                    ]);
+                    const isDefaultTop = currentPage === 1 && (!filterCategory || filterCategory === 'すべて') && !debouncedSearchQuery && !filterTag && activeTab === 'official' && sortMode === 'latest';
+                    hydratedSidebarFromEdgeRef.current = false;
+                    const listOk = await fetchSurveys(user, true, currentPage, filterCategory, debouncedSearchQuery, activeTab, sortMode, popularMode, filterTag, true);
+                    if (!isDefaultTop || !hydratedSidebarFromEdgeRef.current) {
+                      fetchSidebarData();
+                    }
                     return listOk !== false;
                   }}
                 />
