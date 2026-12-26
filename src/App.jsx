@@ -1417,9 +1417,10 @@ function App() {
   useEffect(() => {
     if (view === 'details' && currentSurvey?.id) {
       let cancelled = false;
-      let activeCommentChannel;
       let activePresenceChannel;
-      let activeOptionsChannel;
+      let detailPollTimer = null;
+      let detailVisibilityHandler = null;
+      let lastDetailPollTs = Date.now();
       const targetSurveyId = currentSurvey.id;
       const sId = String(targetSurveyId);
 
@@ -1469,8 +1470,15 @@ function App() {
           .order('created_at', { ascending: true })
           .limit(100);
         if (cancelled || currentSurveyIdRef.current !== sId) return;
-        if (!commError) setComments(commData);
-        else console.error("❌ initDetailView: Error fetching comments:", commError);
+        if (!commError && Array.isArray(commData)) {
+          setComments(prev => {
+            // 投稿中（一時ID）の自分のコメントは消さずに残す
+            const pending = (prev || []).filter(c => typeof c?.id === 'string' && c.id.startsWith('temp'));
+            if (pending.length === 0) return commData;
+            return [...commData, ...pending.filter(p => !commData.some(c => c.content === p.content && c.user_name === p.user_name))];
+          });
+        }
+        else if (commError) console.error("❌ initDetailView: Error fetching comments:", commError);
       };
 
       const initDetailView = async () => {
@@ -1480,32 +1488,25 @@ function App() {
         await Promise.allSettled([loadOptionsOnly(), loadCommentsOnly()]);
         if (cancelled || currentSurveyIdRef.current !== sId) return;
 
-        // 2. リアルタイム購読 (オプション) - 再帰せず選択肢のみ再取得する
-        activeOptionsChannel = supabase.channel(`opts-${targetSurveyId}`)
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'options', filter: `survey_id=eq.${targetSurveyId}` }, (payload) => {
-            const changedName = payload?.new?.name || payload?.old?.name || '';
-            if (String(changedName).startsWith('[[SITE_COUNTER:')) return;
-            loadOptionsOnly();
-          })
-          .subscribe();
-
-        // 3. リアルタイム購読 (コメント)
-        activeCommentChannel = supabase
-          .channel(`comments_realtime_${targetSurveyId}`)
-          .on('postgres_changes', {
-            event: '*',
-            schema: 'public',
-            table: 'comments'
-          }, payload => {
-            if (payload.eventType === 'INSERT' && payload.new.survey_id === targetSurveyId) {
-              setComments(prev => [...prev, payload.new]);
-            } else if (payload.eventType === 'UPDATE') {
-              setComments(prev => prev.map(c => c.id === payload.new.id ? { ...c, ...payload.new } : c));
-            } else if (payload.eventType === 'DELETE' && payload.old?.id) {
-              setComments(prev => prev.filter(c => c.id !== payload.old.id));
-            }
-          })
-          .subscribe();
+        // 2. 🛡️ Supabase Disk IO 節約のため、postgres_changes の常時監視は廃止。
+        //    自分の投票・コメントはその場で反映し、他の人の分は画面を見ているあいだだぁ30秒おきに軽く確認する
+        const pollDetail = () => {
+          if (cancelled || currentSurveyIdRef.current !== sId) return;
+          if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+          lastDetailPollTs = Date.now();
+          loadOptionsOnly();
+          loadCommentsOnly();
+        };
+        detailPollTimer = setInterval(pollDetail, 30 * 1000);
+        detailVisibilityHandler = () => {
+          if (document.visibilityState === 'visible' && Date.now() - lastDetailPollTs > 30 * 1000) {
+            pollDetail();
+          }
+        };
+        document.addEventListener('visibilitychange', detailVisibilityHandler);
+        window.__MINAKE_RELOAD_COMMENTS__ = (surveyId) => {
+          if (String(surveyId) === sId) loadCommentsOnly();
+        };
 
         // 4. リアルタイム視聴人数（Presence）
         const clientId = window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : Math.random().toString(36).substring(2);
@@ -1530,9 +1531,10 @@ function App() {
 
       return () => {
         cancelled = true;
-        if (activeCommentChannel) supabase.removeChannel(activeCommentChannel);
+        if (detailPollTimer) clearInterval(detailPollTimer);
+        if (detailVisibilityHandler) document.removeEventListener('visibilitychange', detailVisibilityHandler);
+        if (window.__MINAKE_RELOAD_COMMENTS__) window.__MINAKE_RELOAD_COMMENTS__ = null;
         if (activePresenceChannel) supabase.removeChannel(activePresenceChannel);
-        if (activeOptionsChannel) supabase.removeChannel(activeOptionsChannel);
       };
     } else {
       setComments([]);
@@ -1758,6 +1760,9 @@ function App() {
           console.error("🐰 Labi Descent Failed:", error.message);
         } else {
           console.log("🐰 Labi descended successfully!");
+          if (typeof window !== 'undefined' && typeof window.__MINAKE_RELOAD_COMMENTS__ === 'function') {
+            window.__MINAKE_RELOAD_COMMENTS__(currentSurvey.id);
+          }
         }
       } catch (e) {
         console.error("🐰 Labi Descent Exception:", e);
