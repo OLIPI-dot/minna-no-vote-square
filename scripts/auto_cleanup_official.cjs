@@ -63,11 +63,13 @@ async function cleanupOldOfficialSurveys() {
         .from('surveys')
         .select('id, title, created_at')
         .eq('is_official', true)
-        .lt('created_at', oneYearAgo);
+        .lt('created_at', oneYearAgo)
+        .limit(200); // 🛡️ 1回あたりの削除量を抑えて Disk IO を守る（残りは次回に少しずつ）
 
     if (fetchErr) {
-        console.error('❌ 削除対象の検索中にエラーが発生しました:', fetchErr);
-        process.exit(1);
+        // 🛡️ DBが混み合っているときは無理せず次回に回す（ワークフロー全体を失敗させない）
+        console.warn('⚠️ 削除対象の検索がうまくいかなかったため、今回はお掃除をスキップします:', fetchErr.message || fetchErr);
+        return;
     }
 
     if (!oldSurveys || oldSurveys.length === 0) {
@@ -128,10 +130,18 @@ async function cleanupOrphanedOptions() {
 async function autoCleanupOfficial() {
     console.log('🧹 公式ニュース＆迷子データのお掃除スクリプトを開始しますらび！');
     await cleanupOldOfficialSurveys();
-    await cleanupOrphanedOptions();
+
+    // 🛡️ 迷子の選択肢チェックは全件を読み直す重い処理のため、1日4回の自動実行では行わない。
+    //    必要なときだけ `node scripts/auto_cleanup_official.cjs --full` で手動実行する。
+    const isFull = process.argv.includes('--full') || process.env.CLEANUP_FULL === '1';
+    if (isFull) {
+        await cleanupOrphanedOptions();
+    } else {
+        console.log('💤 迷子の選択肢チェックは Disk IO 節約のためスキップしました（--full で手動実行できます）。');
+    }
 }
 
 autoCleanupOfficial().catch(err => {
-    console.error('❌ 予期せぬエラーが発生しました:', err);
-    process.exit(1);
+    // 🛡️ お掃除の失敗でサイトマップ・予備ファイル更新まで止まらないよう、警告だけ出して正常終了する
+    console.warn('⚠️ お掃除中にエラーが発生したため、今回はスキップします:', err?.message || err);
 });

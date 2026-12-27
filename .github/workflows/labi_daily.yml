@@ -34,6 +34,7 @@ jobs:
         run: node scripts/auto_latest_news.cjs
 
       - name: Run Auto Cleanup Script 🧹
+        continue-on-error: true
         run: node scripts/auto_cleanup_official.cjs
 
       - name: Generate Sitemap, Feed & Static Top Snapshot 🗺️
